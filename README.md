@@ -93,6 +93,17 @@ L'applicazione gestisce in modo conforme alle norme scolastiche i 3 scenari dell
 * **Selettore Ore Rapido per Permessi Brevi**: selezione intuitiva dell'intervallo orario da 1ª a 8ª ora.
 * **Drag & Drop**: possibilità di trascinare direttamente i file Excel o CSV sui 6 riquadri per caricarli al volo.
 
+### 📸 Anteprima Schermate (Versione 4.0)
+
+#### 1. Postazione Operativa Giornaliera — *Oggi (Sostituzioni)*
+![Oggi (Sostituzioni)](./screenshots/1_oggi_sostituzioni.png)
+
+#### 2. Gestione Orari e Archivi Scolastici — *Orari e Dati (I 6 Riquadri)*
+![Orari e Dati (I 6 Riquadri)](./screenshots/2_orari_e_dati.jpg)
+
+#### 3. Cruscotto Statistiche e Rendicontazione Assenze — *Statistiche Assenze*
+![Statistiche Assenze](./screenshots/3_statistiche_assenze.png)
+
 ---
 
 ## 📋 Procedura Operativa Giornaliera
