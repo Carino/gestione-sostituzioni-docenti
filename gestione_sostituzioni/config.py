@@ -1,6 +1,6 @@
 """
-gestione_sostituzioni.config.settings
-Configurazione centralizzata: costanti, colori, tema, percorsi.
+gestione_sostituzioni.config
+Configurazione centralizzata: costanti, versione, colori, tema, percorsi.
 """
 
 import os
@@ -12,6 +12,12 @@ logger = logging.getLogger("GestioneSostituzioni.Config")
 
 class Configuration:
     """Configurazione centralizzata dell'applicazione."""
+
+    APP_NAME = "Gestione Sostituzioni"
+    APP_VERSION = "4.0"
+    APP_DATE = "10 Novembre 2026"
+    APP_AUTHOR = "Mario Carta"
+    SCHOOL_NAME = "I.P.S.A.R - I.P.S.E.O.A Alberghiero Sassari"
 
     SUBJECT_BLACKLIST = [
         "ITALIANO", "STORIA", "INGLESE", "MATEMATICA", "RELIGIONE", "ED.FISICA",
@@ -27,18 +33,32 @@ class Configuration:
         'compresenza': '#B2DFDB',
         'sostegno': '#D1C4E9',
         'disp_class': '#FFF9C4',
+        'disposizione': '#B3E5FC',
         'potenziamento': '#FFE0B2',
         'pagamento': '#C8E6C9',
         'scoperta': '#FFCDD2',
-        'alternativa': '#E1BEE7'
+        'alternativa': '#E1BEE7',
+        'coperta': '#A5D6A7'
+    }
+
+    TAG_META = {
+        'compresenza':  ('🟢 Compresenza',          '#00695C', '#B2DFDB'),
+        'sostegno':     ('🟣 Sostegno',             '#4527A0', '#D1C4E9'),
+        'disp_class':   ('🟡 Classe Assente',       '#F57F17', '#FFF9C4'),
+        'disposizione': ('🔵 Disposizione Oraria',  '#0277BD', '#B3E5FC'),
+        'potenziamento':('🟠 Potenziamento',        '#E65100', '#FFE0B2'),
+        'pagamento':    ('💶 Ore a Pagamento',      '#2E7D32', '#C8E6C9'),
+        'alternativa':  ('✝️ Materia Alternativa',  '#6A1B9A', '#E1BEE7'),
+        'coperta':      ('✅ Coperta Manualmente',  '#1B5E20', '#A5D6A7'),
+        'scoperta':     ('⛔ Classe Scoperta',      '#C62828', '#FFCDD2'),
     }
 
     THEME = {
-        'primary': '#2c3e50',
-        'secondary': '#ecf0f1',
-        'accent': '#2980b9',
-        'text': '#2c3e50',
-        'bg': '#f4f6f7',
+        'primary': '#1E293B',
+        'secondary': '#F1F5F9',
+        'accent': '#0284C7',
+        'text': '#0F172A',
+        'bg': '#F8FAFC',
         'btn_bg': '#F0F0F0',
         'btn_fg': '#000000'
     }
@@ -57,6 +77,14 @@ class Configuration:
         if not os.path.exists(lib_path):
             os.makedirs(lib_path, exist_ok=True)
         return os.path.join(lib_path, Configuration.DB_NAME)
+
+    @staticmethod
+    def get_backup_dir():
+        """Restituisce la cartella per i backup automatici del database."""
+        db_dir = os.path.dirname(Configuration.get_db_path())
+        bkp_dir = os.path.join(db_dir, "backups")
+        os.makedirs(bkp_dir, exist_ok=True)
+        return bkp_dir
 
     @staticmethod
     def resource_path(relative_path: str) -> str:

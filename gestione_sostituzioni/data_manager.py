@@ -1,17 +1,44 @@
 """
 gestione_sostituzioni.data_manager
-Classe DataManager: gestione e parsing dei file CSV scolastici.
+Classe DataManager: gestione e parsing dei file CSV ed Excel scolastici.
 """
 
 import re
 import csv
 import logging
-from typing import List, Tuple
+from typing import List, Tuple, Dict
 
 from .config import Configuration
 from .utils import clean_str, to_slug, is_subject, normalize_class, get_hour, resolve_school_class
 
 logger = logging.getLogger("GestioneSostituzioni.DataManager")
+
+_DAY_VARIANTS = {
+    "LUNEDÌ": ("LUNEDÌ", "LUNEDI", "LUN"),
+    "MARTEDÌ": ("MARTEDÌ", "MARTEDI", "MAR"),
+    "MERCOLEDÌ": ("MERCOLEDÌ", "MERCOLEDI", "MER"),
+    "GIOVEDÌ": ("GIOVEDÌ", "GIOVEDI", "GIO"),
+    "VENERDÌ": ("VENERDÌ", "VENERDI", "VEN"),
+    "SABATO": ("SABATO", "SAB"),
+}
+
+
+def _match_day_cell(cell_text: str) -> str:
+    """
+    Riconosce il giorno della settimana in una cella di intestazione senza
+    falsi positivi su nomi propri (es. MARIO, GIOVANNA, VENTURA).
+    """
+    if not cell_text:
+        return ""
+    u = clean_str(cell_text).upper().strip().rstrip('.')
+    for canonical, variants in _DAY_VARIANTS.items():
+        if u in variants:
+            return canonical
+        # Match su parole intere all'interno della cella (es. "ORA LUNEDÌ")
+        words = re.split(r'[^A-ZÀÈÉÌÒÙ]+', u)
+        if any(w in variants for w in words if w):
+            return canonical
+    return ""
 
 
 class DataManager:
@@ -24,6 +51,7 @@ class DataManager:
         self.db_alt = {d: {} for d in Configuration.DAYS if d}
         self.db_pot = {}
         self.db_pay = {}
+        self.db_disp = {d: {h: [] for h in range(1, 9)} for d in Configuration.DAYS if d}
         self.text_absent = ""
         self.text_short = ""
         self.text_classes = ""
@@ -38,6 +66,7 @@ class DataManager:
             self.db_main = {}
         elif key == 'pers':
             self.db_pers = {}
+            self.db_disp = {d: {h: [] for h in range(1, 9)} for d in Configuration.DAYS if d}
         elif key == 'sos':
             self.db_sos = {}
         elif key == 'alt':
@@ -151,7 +180,6 @@ class DataManager:
         if not lines:
             return []
         try:
-            # Try to detect dialect
             sample = "\n".join(lines[:5])
             try:
                 dialect = csv.Sniffer().sniff(sample, delimiters=';,')
@@ -161,14 +189,12 @@ class DataManager:
             if dialect:
                 reader = csv.reader(lines, dialect)
             else:
-                # Fallback default
                 sep = ';' if lines[0].count(';') >= lines[0].count(',') else ','
                 reader = csv.reader(lines, delimiter=sep)
 
             return list(reader)
         except Exception as e:
             logger.error(f"Errore parsing CSV: {e}")
-            # Ultra-fallback
             sep = ';' if lines[0].count(';') >= lines[0].count(',') else ','
             return [line.split(sep) for line in lines]
 
@@ -191,21 +217,21 @@ class DataManager:
             upper = line_str.upper()
             cols = [clean_str(c) for c in row]
 
-            if "LUNED" in upper or "MARTED" in upper:
-                for i, c in enumerate(cols):
-                    for d in Configuration.DAYS:
-                        if d and d[:3] in c.upper():
-                            day_map[i] = d
-                            break
+            # Rileva riga di intestazione giorni
+            row_days = {}
+            for i, c in enumerate(cols):
+                matched = _match_day_cell(c)
+                if matched:
+                    row_days[i] = matched
+            if len(row_days) >= 3:
+                day_map = row_days
+
             if "CLASSE" in upper:
                 is_vendita_or_sala = ("VENDITA" in upper) or ("SALA" in upper)
                 m = re.search(r'CLASSE\s+([^,;\(]+)', line_str, re.IGNORECASE)
                 if m:
                     base_class = normalize_class(m.group(1))
                     is_biennio = len(base_class) >= 2 and base_class[0] in "12"
-                    # Riconosci come classe sdoppiata di laboratorio vendita/sala:
-                    # 1. Se l'intestazione contiene VENDITA o SALA
-                    # 2. Se la classe di biennio è già presente nell'orario (secondo blocco sdoppiato)
                     if is_biennio and (is_vendita_or_sala or base_class in self.db_main):
                         curr_class = f"{base_class} VENDITA" if not base_class.endswith(" VENDITA") else base_class
                     else:
@@ -223,25 +249,27 @@ class DataManager:
                     for i in range(1, len(cols)):
                         if i >= len(cols):
                             break
-                        day = Configuration.DAYS[i] if use_def else day_map.get(i)
+                        day = Configuration.DAYS[i] if (use_def and i < len(Configuration.DAYS)) else day_map.get(i)
                         if day and len(cols[i]) > 1:
                             if day not in self.db_main[curr_class]:
                                 self.db_main[curr_class][day] = {}
                             existing = self.db_main[curr_class][day].get(h)
                             if existing and cols[i].upper() not in existing['text'].upper():
+                                # Secondo blocco per la stessa classe/ora (gruppo sdoppiato):
+                                # i docenti del secondo gruppo non sono compresenti del primo
+                                new_toks = [t for t in re.split(r'[\s\-\/]+', cols[i].upper()) if len(t) > 1 and not is_subject(t)]
                                 existing['text'] += f" {cols[i]}"
+                                existing.setdefault('blocked', []).extend(new_toks)
                             elif not existing:
                                 self.db_main[curr_class][day][h] = {'text': cols[i], 'blocked': []}
                 elif "COMPR" in upper and last_h > 0:
                     for i in range(1, len(cols)):
                         if i >= len(cols):
                             break
-                        day = Configuration.DAYS[i] if use_def else day_map.get(i)
+                        day = Configuration.DAYS[i] if (use_def and i < len(Configuration.DAYS)) else day_map.get(i)
                         if day and len(cols[i]) > 1:
                             if day in self.db_main[curr_class] and last_h in self.db_main[curr_class][day]:
                                 self.db_main[curr_class][day][last_h]['text'] += f" (Compr: {cols[i]})"
-                                # Compresenti separati dai 'blocked': i compresenti
-                                # sono docenti disponibili come sostituti interni, non da bloccare
                                 toks = [t for t in re.split(r'[\s\-\/]+', cols[i].upper()) if len(t) > 1 and not is_subject(t)]
                                 if 'compresenti' not in self.db_main[curr_class][day][last_h]:
                                     self.db_main[curr_class][day][last_h]['compresenti'] = []
@@ -253,22 +281,19 @@ class DataManager:
     def parse_pers(self, source: str, key='pers', is_path: bool = True) -> int:
         """
         Parsing dell'orario personale dei docenti.
-        Supporta:
-        1. Formato a blocchi orizzontali (es. 'DOCENTE;Ora;Lunedì;Martedì;...'):
-           - Prima riga: docente in col 0 e prima ora in col 1
-           - Seconda riga: materia (es. ITALIANO) in col 0 e seconda ora in col 1
-           - Righe successive: ore successive (col 0 vuota o materia)
-        2. Formato a blocchi verticali con etichetta 'DOCENTE [NOME]' e riga 'Ora;Lunedì;...'
-        3. Formato legacy a riga singola (DOCENTE; 8:00; 1A; 9:00; 2A...)
-        Restituisce il numero di slot caricati.
+        Raccoglie sia le classi assegnate sia le ore a disposizione (D, DISP, DISPOSIZIONE).
+        Restituisce il numero di slot didattici caricati.
         """
         if key == 'sos':
             return self.parse_sos(source, is_path=is_path)
 
         target = {}
+        disp_target = {d: {h: [] for h in range(1, 9)} for d in Configuration.DAYS if d}
         lines, raw = self._get_content(source, is_path)
         self.preview_data[key] = raw
         if not lines:
+            self.db_pers = {}
+            self.db_disp = disp_target
             return 0
 
         rows = self.read_csv_rows(lines)
@@ -277,12 +302,31 @@ class DataManager:
         curr_name = ''
         day_col_map = {}
         non_teaching = {'R', 'DISP', 'DISPOSIZIONE', 'D', 'D.', 'MENSA', 'P', 'POT', 'POTENZIAMENTO', 'RIC', 'RICEVIMENTO'}
+        disp_markers = {'D', 'D.', 'DISP', 'DISPOSIZIONE'}
+
+        def is_disposition_cell(val: str) -> bool:
+            v = val.strip().upper()
+            return v in disp_markers or v.startswith('DISP')
 
         def is_valid_class(val: str) -> bool:
             v = val.strip().upper()
             if not v or v in non_teaching or any(v.startswith(nt) for nt in ['DISP', 'MENSA', 'RICEV']):
                 return False
             return any(ch.isdigit() for ch in v) or any(k in v for k in ['BIENNIO', 'SALA', 'ENO', 'ACC'])
+
+        def record_slot(d_name: str, h_num: int, val: str):
+            nonlocal loaded
+            if is_disposition_cell(val):
+                label = curr_name or curr_slug
+                if label and h_num in disp_target.get(d_name, {}) and label not in disp_target[d_name][h_num]:
+                    disp_target[d_name][h_num].append(label)
+            elif is_valid_class(val):
+                cls = normalize_class(val)
+                if cls:
+                    if d_name not in target[curr_slug]:
+                        target[curr_slug][d_name] = {}
+                    target[curr_slug][d_name][h_num] = cls
+                    loaded += 1
 
         i = 0
         while i < len(rows):
@@ -294,18 +338,15 @@ class DataManager:
             c0 = row[0]
             c0_upper = c0.upper()
 
-            # 1. Riconoscimento riga intestazione giorni (es. 'DOCENTE;Ora;Lunedì...' o 'Ora;Lunedì...')
+            # 1. Riconoscimento riga intestazione giorni
             row_days = {}
             for idx, cell in enumerate(row):
-                c_clean = clean_str(cell).upper()
-                for d in Configuration.DAYS:
-                    if d and d[:3] in c_clean:
-                        row_days[idx] = d
-                        break
+                matched = _match_day_cell(cell)
+                if matched:
+                    row_days[idx] = matched
 
             if len(row_days) >= 3:
                 day_col_map = row_days
-                # Se la riga ha 'DOCENTE' in col 0 (Formato cattedre orizzontale)
                 if c0_upper == 'DOCENTE':
                     i += 1
                     if i < len(rows):
@@ -319,14 +360,7 @@ class DataManager:
                             if h > 0:
                                 for idx, d_name in day_col_map.items():
                                     if idx < len(next_row):
-                                        val = next_row[idx]
-                                        if is_valid_class(val):
-                                            cls = normalize_class(val)
-                                            if cls:
-                                                if d_name not in target[curr_slug]:
-                                                    target[curr_slug][d_name] = {}
-                                                target[curr_slug][d_name][h] = cls
-                                                loaded += 1
+                                        record_slot(d_name, h, next_row[idx])
                 i += 1
                 continue
 
@@ -344,38 +378,19 @@ class DataManager:
             # 3. Riga oraria (ora in col 0 o col 1) all'interno di un blocco docente
             h0 = get_hour(c0)
             h1 = get_hour(row[1]) if len(row) > 1 else 0
+            h_active = h0 if h0 > 0 else h1
 
-            if h0 > 0 and curr_slug and day_col_map:
+            if h_active > 0 and curr_slug and day_col_map:
                 for idx, d_name in day_col_map.items():
                     if idx < len(row):
-                        val = row[idx]
-                        if is_valid_class(val):
-                            cls = normalize_class(val)
-                            if cls:
-                                if d_name not in target[curr_slug]:
-                                    target[curr_slug][d_name] = {}
-                                target[curr_slug][d_name][h0] = cls
-                                loaded += 1
-                i += 1
-                continue
-
-            if h1 > 0 and curr_slug and day_col_map:
-                for idx, d_name in day_col_map.items():
-                    if idx < len(row):
-                        val = row[idx]
-                        if is_valid_class(val):
-                            cls = normalize_class(val)
-                            if cls:
-                                if d_name not in target[curr_slug]:
-                                    target[curr_slug][d_name] = {}
-                                target[curr_slug][d_name][h1] = cls
-                                loaded += 1
+                        record_slot(d_name, h_active, row[idx])
                 i += 1
                 continue
 
             # 4. Formato legacy a riga singola (DOCENTE; 8:00; 1A; 9:00; 2A...)
             ignore = ['DOCENTE', 'MATERIA', 'ORA'] + Configuration.SUBJECT_BLACKLIST
             if len(c0) > 2 and not any(c0_upper.startswith(x) for x in ignore):
+                curr_name = c0
                 curr_slug = to_slug(c0)
                 if curr_slug not in target:
                     target[curr_slug] = {'_name': c0}
@@ -385,27 +400,19 @@ class DataManager:
                     c_idx = t_idx + 1
                     if c_idx < len(row):
                         h = get_hour(row[t_idx])
-                        if h > 0 and len(row[c_idx]) > 1:
-                            val = row[c_idx]
-                            if is_valid_class(val):
-                                cls = normalize_class(val)
-                                if cls:
-                                    if day not in target[curr_slug]:
-                                        target[curr_slug][day] = {}
-                                    target[curr_slug][day][h] = cls
-                                    loaded += 1
+                        if h > 0 and len(row[c_idx]) >= 1:
+                            record_slot(day, h, row[c_idx])
             i += 1
 
         self.db_pers = target
+        self.db_disp = disp_target
         active_docenti = sum(1 for v in target.values() if isinstance(v, dict) and any(k != '_name' for k in v))
         logger.info(f"Orario {key} caricato: {loaded} slot da {active_docenti} docenti attivi (su {len(target)} totali)")
         return loaded
 
-
     def parse_sos(self, source: str, is_path: bool = True) -> int:
         """
         Parsing dell'orario dei docenti di sostegno.
-        Supporta la struttura a blocchi docenti (orizzontale o verticale con orari e materie/classi).
         Restituisce il numero di slot caricati.
         """
         lines, raw = self._get_content(source, is_path)
@@ -425,14 +432,11 @@ class DataManager:
             if not any(row):
                 continue
 
-            # Rileva riga intestazione giorni (es. NOME DOCENTE, ORA, LUNEDI, MARTEDI...)
             row_days = {}
             for idx, cell in enumerate(row):
-                c_clean = clean_str(cell).upper()
-                for d in Configuration.DAYS:
-                    if d and d[:3] in c_clean:
-                        row_days[idx] = d
-                        break
+                matched = _match_day_cell(cell)
+                if matched:
+                    row_days[idx] = matched
             if len(row_days) >= 3:
                 day_col_map = row_days
                 continue
@@ -440,7 +444,6 @@ class DataManager:
             c0 = clean_str(row[0])
             c0_upper = c0.upper().strip()
             is_header_label = c0_upper in ["NOME DOCENTE", "DOCENTE", "MATERIA", "ORA"] or c0_upper.startswith("DOCENTE:") or c0_upper.startswith("NOME DOCENTE:")
-            # Se la prima colonna contiene il nome del docente
             if len(c0) > 2 and not is_header_label:
                 curr_name = c0
                 curr_slug = to_slug(c0)
@@ -448,7 +451,6 @@ class DataManager:
                     target[curr_slug] = {'_name': curr_name}
                 continue
 
-            # Righe orarie per il docente corrente
             if curr_slug and len(row) > 1:
                 h = get_hour(row[1])
                 if h > 0:
@@ -497,7 +499,7 @@ class DataManager:
                         parts = val.strip().split()
                         if len(parts) >= 2:
                             cls = normalize_class(parts[0])
-                            teacher = " ".join([p for p in parts[1:] if not is_subject(p)])
+                            teacher = " ".join([p for p in parts[1:] if not is_subject(p, strict_surname_guard=True)])
                             if h not in self.db_alt[day]:
                                 self.db_alt[day][h] = {}
                             self.db_alt[day][h][cls] = teacher
@@ -512,6 +514,10 @@ class DataManager:
         lines, raw = self._get_content(source, is_path)
         self.preview_data[key] = raw
         if not lines:
+            if key == 'pot':
+                self.db_pot = {}
+            else:
+                self.db_pay = {}
             return 0
 
         rows = self.read_csv_rows(lines)
@@ -528,7 +534,7 @@ class DataManager:
                     if h > 0 and len(raw_val) > 2:
                         parts = re.split(r'\s+', raw_val)
                         for n in parts:
-                            if len(n) > 2 and not is_subject(n):
+                            if len(n) > 2 and not is_subject(n, strict_surname_guard=True):
                                 target_db[day][h].append(n)
                                 loaded += 1
 

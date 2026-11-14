@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('alberghiero.png', '.'), ('alberghiero.ico', '.'), ('sostituzioni_db.sqlite', '.'), ('manuale_utente.html', '.')]
+datas = [('alberghiero.png', '.'), ('alberghiero.ico', '.'), ('manuale_utente.html', '.')]
 binaries = []
-hiddenimports = ['xlrd', 'pandas']
+hiddenimports = ['xlrd', 'pandas', 'PySide6.QtCore', 'PySide6.QtGui', 'PySide6.QtWidgets']
 tmp_ret = collect_all('gestione_sostituzioni')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('docx')
@@ -61,4 +61,12 @@ app = BUNDLE(
     name='Gestione Sostituzioni.app',
     icon='app_icon.icns',
     bundle_identifier='it.gestionesostituzioni.app',
+    version='4.0.0',
+    info_plist={
+        'CFBundleName': 'Gestione Sostituzioni',
+        'CFBundleDisplayName': 'Gestione Sostituzioni v4.0',
+        'CFBundleShortVersionString': '4.0.0',
+        'CFBundleVersion': '4.0.0',
+        'NSHighResolutionCapable': True,
+    },
 )

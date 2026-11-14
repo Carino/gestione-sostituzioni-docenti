@@ -1,6 +1,7 @@
-pandas
+PySide6
 python-docx
 openpyxl
 xlrd
+pandas
 pyinstaller
 pytest

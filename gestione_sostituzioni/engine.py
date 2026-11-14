@@ -1,6 +1,8 @@
 """
 gestione_sostituzioni.engine
-Motore di calcolo delle sostituzioni.
+Motore di calcolo delle sostituzioni (Versione 4.0).
+Supporta gerarchia estesa, rotazione Round-Robin persistente/idempotente,
+confronto rigoroso delle classi e raccolta delle alternative per ogni ora.
 """
 
 import re
@@ -8,7 +10,7 @@ import logging
 from typing import Dict, List, Tuple, Any
 
 from .data_manager import DataManager
-from .utils import to_slug, is_subject, normalize_class
+from .utils import to_slug, is_subject, normalize_class, classes_match
 
 logger = logging.getLogger("GestioneSostituzioni.Engine")
 
@@ -18,22 +20,26 @@ class SubstitutionEngine:
 
     def __init__(self, data_manager: DataManager):
         self.dm = data_manager
-        self.pot_usage = {}  # Contatore d'uso per round-robin potenziamento
+        self.pot_usage: Dict[str, int] = {}   # Contatore d'uso per round-robin potenziamento
+        self.pay_usage: Dict[str, int] = {}   # Contatore d'uso per round-robin pagamento
+        self._base_pot_usage: Dict[str, int] = {}
+        self._base_pay_usage: Dict[str, int] = {}
         self.last_freed_teachers = {h: [] for h in range(1, 9)}
+        self.last_alternatives: Dict[Tuple[str, int], List[Tuple[str, str, str]]] = {}
         self.last_day = ""
+
+    def set_historical_usage(self, pot_counts: Dict[str, int], pay_counts: Dict[str, int] = None):
+        """Imposta i conteggi storici dal database per un bilanciamento multi-giorno."""
+        self._base_pot_usage = dict(pot_counts or {})
+        self._base_pay_usage = dict(pay_counts or {})
+        self.pot_usage = dict(self._base_pot_usage)
+        self.pay_usage = dict(self._base_pay_usage)
 
     def find_substitutions(self, day: str, target_teachers_slugs: List[str],
                            blacklist: List[str], short_leaves: Dict[str, List[int]],
                            absent_classes_slugs: List[str]) -> List[Tuple[Any, ...]]:
         """
         Calcola le sostituzioni per i docenti indicati nel giorno specificato.
-
-        Args:
-            day: Giorno della settimana (es. "LUNEDÌ")
-            target_teachers_slugs: Lista degli slug dei docenti da sostituire
-            blacklist: Lista degli slug dei docenti assenti (non disponibili come sostituti)
-            short_leaves: Dict slug -> lista ore di permesso breve
-            absent_classes_slugs: Lista delle classi assenti (gite, ecc.)
 
         Returns:
             Lista di tuple (classe, ora, situazione, sostituzione, tag, teacher_slug)
@@ -42,23 +48,27 @@ class SubstitutionEngine:
         freed_teachers = {h: [] for h in range(1, 9)}
         used_teachers = {}
         self.last_day = day
+        self.last_alternatives = {}
+
+        # Ripristina i conteggi base ad ogni ricalcolo per evitare gonfiamenti (B6)
+        self.pot_usage = dict(self._base_pot_usage)
+        self.pay_usage = dict(self._base_pay_usage)
+
+        def is_teacher_absent(t_slug: str, h_int: int) -> bool:
+            return (t_slug in blacklist) or (t_slug in short_leaves and h_int in short_leaves[t_slug])
 
         def cls_matches_absent(c_name: str, absent_list: List[str]) -> bool:
-            """Verifica se il nome della classe corrisponde a una classe assente."""
+            """Verifica se il nome della classe corrisponde a una classe assente (senza falsi positivi 3A/3ACC)."""
             if not c_name or not absent_list:
                 return False
-            c_norm = normalize_class(c_name)
             for a in absent_list:
-                if not a:
-                    continue
-                a_norm = normalize_class(a)
-                if c_name == a or c_norm == a_norm:
-                    return True
-                if len(c_name) >= 2 and len(a) >= 2 and (c_name in a or a in c_name):
-                    return True
-                if len(c_norm) >= 2 and len(a_norm) >= 2 and (c_norm in a_norm or a_norm in c_norm):
+                if a and classes_match(c_name, a):
                     return True
             return False
+
+        def tokenize_cell(text: str) -> List[str]:
+            clean = re.sub(r'[\-\/\.;&,]', ' ', text.upper())
+            return [w for w in clean.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
 
         # Raccolta docenti liberati dalle classi assenti
         if absent_classes_slugs:
@@ -66,13 +76,9 @@ class SubstitutionEngine:
             for cls_key in self.dm.db_main:
                 if cls_matches_absent(cls_key, absent_classes_slugs) and day in self.dm.db_main[cls_key]:
                     for h, cell in self.dm.db_main[cls_key][day].items():
-                        txt = cell['text']
-                        clean_txt = re.sub(r'[\-\/\.;&,]', ' ', txt.upper())
-                        toks = [w for w in clean_txt.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
-                        for t in toks:
+                        for t in tokenize_cell(cell['text']):
                             t_slug = to_slug(t)
-                            is_absent_now = (t_slug in blacklist) or (t_slug in short_leaves and h in short_leaves[t_slug])
-                            if not is_absent_now and not any(to_slug(x) == t_slug for x in freed_teachers[h]):
+                            if not is_teacher_absent(t_slug, h) and not any(to_slug(x) == t_slug for x in freed_teachers[h]):
                                 freed_teachers[h].append(t)
 
             # 2. Docenti di sostegno liberati dalle classi assenti (db_sos)
@@ -86,8 +92,7 @@ class SubstitutionEngine:
                         except (ValueError, TypeError):
                             continue
                         if sos_cls and cls_matches_absent(sos_cls, absent_classes_slugs):
-                            is_absent_now = (s_slug in blacklist) or (s_slug in short_leaves and h_int in short_leaves[s_slug])
-                            if not is_absent_now and not any(to_slug(x) == s_slug for x in freed_teachers[h_int]):
+                            if not is_teacher_absent(s_slug, h_int) and not any(to_slug(x) == s_slug for x in freed_teachers[h_int]):
                                 s_name = s_data.get('_name', s_slug)
                                 freed_teachers[h_int].append(s_name)
 
@@ -95,13 +100,11 @@ class SubstitutionEngine:
 
         def process_entry(cls, h, cell_data, source, teacher_slug):
             """Processa un singolo slot orario e trova il sostituto appropriato."""
-            if teacher_slug in short_leaves:
-                if h not in short_leaves[teacher_slug]:
-                    return
+            if teacher_slug in short_leaves and h not in short_leaves[teacher_slug]:
+                return
 
             txt = cell_data['text']
-            clean_txt = re.sub(r'[\-\/\.;&,]', ' ', txt.upper())
-            tokens = [w for w in clean_txt.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
+            tokens = tokenize_cell(txt)
 
             if source == 'main':
                 if not tokens:
@@ -110,105 +113,129 @@ class SubstitutionEngine:
                 if teacher_slug not in t_slug_tokens:
                     return
 
-                # Regola del titolare: il primo nome (prima di '(Compr:') è il docente
-                # titolare dell'ora. Se è presente e l'assente è un altro nome della cella,
-                # la classe è coperta: nessuna sostituzione. Non si applica alle celle di
-                # classi sdoppiate (campo 'blocked'), dove ciascun docente segue il proprio gruppo.
+                # Regola del titolare: il primo nome (prima di '(Compr:') è il docente titolare
                 if not cell_data.get('blocked'):
+                    clean_txt = re.sub(r'[\-\/\.;&,]', ' ', txt.upper())
                     main_part = re.split(r'\(\s*COMPR', clean_txt, maxsplit=1)[0]
                     main_tokens = [w for w in main_part.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
                     if main_tokens:
                         holder = to_slug(main_tokens[0])
-                        if holder != teacher_slug:
-                            holder_absent = (holder in blacklist) or (holder in short_leaves and h in short_leaves[holder])
-                            if not holder_absent:
-                                logger.debug(f"{cls} ora {h}: titolare {holder} presente, nessuna sostituzione per {teacher_slug}")
-                                return
+                        if holder != teacher_slug and not is_teacher_absent(holder, h):
+                            logger.debug(f"{cls} ora {h}: titolare {holder} presente, nessuna sostituzione per {teacher_slug}")
+                            return
 
             res_txt = "CLASSE SCOPERTA"
             tag = "scoperta"
             subs = [t for t in tokens if to_slug(t) != teacher_slug] if source == 'main' else []
 
+            slot_alternatives: List[Tuple[str, str, str]] = []
+
+            # 1. Compresenze interne
             valid_int = []
             for s in subs:
                 s_slug = to_slug(s)
-                blocked = any(to_slug(b) in s_slug for b in cell_data.get('blocked', []))
-                is_sub_absent = (s_slug in blacklist) or (s_slug in short_leaves and h in short_leaves[s_slug])
-                if not blocked and not is_sub_absent:
+                blocked = any(to_slug(b) == s_slug or to_slug(b) in s_slug for b in cell_data.get('blocked', []))
+                if not blocked and not is_teacher_absent(s_slug, h):
                     valid_int.append(s)
+                    slot_alternatives.append((f"COMPRESENZA: {s}", "compresenza", "Già compresente nella classe"))
 
+            # 2. Compresenza sostegno
+            valid_sos = []
+            for s_slug, s_data in self.dm.db_sos.items():
+                if isinstance(s_data, dict) and day in s_data and h in s_data[day]:
+                    sos_cls = s_data[day][h]
+                    if classes_match(sos_cls, cls):
+                        if not is_teacher_absent(s_slug, h):
+                            sos_name = s_data.get('_name', s_slug)
+                            valid_sos.append(sos_name)
+                            slot_alternatives.append((f"COMPRESENZA SOSTEGNO: {sos_name}", "sostegno", f"Docente di sostegno in {cls}"))
+
+            # 3. Liberati da classe assente
+            av_freed = [t for t in freed_teachers.get(h, []) if f"{h}-{to_slug(t)}" not in used_teachers and f"{h}-{t}" not in used_teachers]
+            for ft in av_freed:
+                slot_alternatives.append((f"DISP. DA CLASSE ASSENTE: {ft}", "disp_class", "Liberato per classe fuori sede"))
+
+            # 4. Disposizione dall'orario personale (D / DISP)
+            disps = getattr(self.dm, 'db_disp', {}).get(day, {}).get(h, [])
+            valid_disps = []
+            for d_t in disps:
+                d_slug = to_slug(d_t)
+                if not is_teacher_absent(d_slug, h) and f"{h}-{d_slug}" not in used_teachers:
+                    valid_disps.append(d_t)
+                    slot_alternatives.append((f"DISPOSIZIONE: {d_t}", "disposizione", "Ora di disposizione in orario personale"))
+
+            # 5. Potenziamento
+            pots = self.dm.db_pot.get(day, {}).get(h, [])
+            valid_pots = []
+            for p in pots:
+                p_slug = to_slug(p)
+                if not is_teacher_absent(p_slug, h) and f"{h}-{p_slug}" not in used_teachers:
+                    valid_pots.append(p)
+                    u_cnt = self.pot_usage.get(p_slug, 0)
+                    slot_alternatives.append((f"POTENZIAMENTO: {p}", "potenziamento", f"Potenziamento (utilizzi: {u_cnt})"))
+
+            # 6. Ore a pagamento
+            pays = self.dm.db_pay.get(day, {}).get(h, [])
+            valid_pays = []
+            for p in pays:
+                p_slug = to_slug(p)
+                if not is_teacher_absent(p_slug, h) and f"{h}-{p_slug}" not in used_teachers:
+                    valid_pays.append(p)
+                    u_cnt = self.pay_usage.get(p_slug, 0)
+                    slot_alternatives.append((f"PAGAMENTO: {p}", "pagamento", f"Disponibilità a pagamento (utilizzi: {u_cnt})"))
+
+            self.last_alternatives[(cls, h)] = slot_alternatives
+
+            # Selezione secondo gerarchia
             if valid_int:
                 res_txt = f"COMPRESENZA: {valid_int[0]}"
                 if len(valid_int) > 1:
                     res_txt += f" (o {', '.join(valid_int[1:])})"
                 tag = "compresenza"
-            else:
-                # Priorità 1.5: COMPRESENZA SOSTEGNO
-                # Cerca se in questa classe, giorno e ora è presente un docente di sostegno
-                valid_sos = []
-                for s_slug, s_data in self.dm.db_sos.items():
-                    if isinstance(s_data, dict) and day in s_data and h in s_data[day]:
-                        sos_cls = s_data[day][h]
-                        if sos_cls == cls or (len(sos_cls) >= 3 and (sos_cls in cls or cls in sos_cls)):
-                            is_sos_absent = (s_slug in blacklist) or (s_slug in short_leaves and h in short_leaves[s_slug])
-                            if not is_sos_absent:
-                                sos_name = s_data.get('_name', s_slug)
-                                valid_sos.append(sos_name)
-
-                if valid_sos:
-                    res_txt = f"COMPRESENZA SOSTEGNO: {valid_sos[0]}"
-                    tag = "sostegno"
-                else:
-                    av_freed = [t for t in freed_teachers.get(h, []) if f"{h}-{to_slug(t)}" not in used_teachers and f"{h}-{t}" not in used_teachers]
-                    if av_freed:
-                        sel = av_freed[0]
-                        sel_slug = to_slug(sel)
-                        used_teachers[f"{h}-{sel_slug}"] = True
-                        used_teachers[f"{h}-{sel}"] = True
-                        res_txt = f"DISP. DA CLASSE ASSENTE: {sel}"
-                        if len(av_freed) > 1:
-                            res_txt += f" (altri: {', '.join(av_freed[1:])})"
-                        tag = "disp_class"
-                    else:
-                        pots = self.dm.db_pot.get(day, {}).get(h, [])
-                        valid_pots = []
-                        for p in pots:
-                            p_slug = to_slug(p)
-                            is_p_absent = (p_slug in blacklist) or (p_slug in short_leaves and h in short_leaves[p_slug])
-                            if not is_p_absent and f"{h}-{p_slug}" not in used_teachers:
-                                valid_pots.append(p)
-
-                        if valid_pots:
-                            # Round-robin: scegli il docente con minor utilizzo nella sessione
-                            sel = min(valid_pots, key=lambda p: self.pot_usage.get(to_slug(p), 0))
-                            sel_slug = to_slug(sel)
-                            self.pot_usage[sel_slug] = self.pot_usage.get(sel_slug, 0) + 1
-                            used_teachers[f"{h}-{sel_slug}"] = True
-                            res_txt = f"POTENZIAMENTO: {sel}"
-                            tag = "potenziamento"
-                            logger.debug(f"Potenziamento assegnato: {sel} (uso: {self.pot_usage[sel_slug]})")
-                        else:
-                            pays = self.dm.db_pay.get(day, {}).get(h, [])
-                            valid_pays = []
-                            for p in pays:
-                                p_slug = to_slug(p)
-                                is_p_absent = (p_slug in blacklist) or (p_slug in short_leaves and h in short_leaves[p_slug])
-                                if not is_p_absent and f"{h}-{p_slug}" not in used_teachers:
-                                    valid_pays.append(p)
-                            if valid_pays:
-                                sel_pay = valid_pays[0]
-                                used_teachers[f"{h}-{to_slug(sel_pay)}"] = True
-                                res_txt = f"PAGAMENTO: {sel_pay}"
-                                if len(valid_pays) > 1:
-                                    res_txt += f" (altri: {', '.join(valid_pays[1:])})"
-                                tag = "pagamento"
+            elif valid_sos:
+                res_txt = f"COMPRESENZA SOSTEGNO: {valid_sos[0]}"
+                tag = "sostegno"
+            elif av_freed:
+                sel = av_freed[0]
+                sel_slug = to_slug(sel)
+                used_teachers[f"{h}-{sel_slug}"] = True
+                used_teachers[f"{h}-{sel}"] = True
+                res_txt = f"DISP. DA CLASSE ASSENTE: {sel}"
+                if len(av_freed) > 1:
+                    res_txt += f" (altri: {', '.join(av_freed[1:])})"
+                tag = "disp_class"
+            elif valid_disps:
+                sel_d = valid_disps[0]
+                sel_d_slug = to_slug(sel_d)
+                used_teachers[f"{h}-{sel_d_slug}"] = True
+                res_txt = f"DISPOSIZIONE: {sel_d}"
+                if len(valid_disps) > 1:
+                    res_txt += f" (altri: {', '.join(valid_disps[1:])})"
+                tag = "disposizione"
+            elif valid_pots:
+                sel = min(valid_pots, key=lambda p: self.pot_usage.get(to_slug(p), 0))
+                sel_slug = to_slug(sel)
+                self.pot_usage[sel_slug] = self.pot_usage.get(sel_slug, 0) + 1
+                used_teachers[f"{h}-{sel_slug}"] = True
+                res_txt = f"POTENZIAMENTO: {sel}"
+                tag = "potenziamento"
+                logger.debug(f"Potenziamento assegnato: {sel} (uso: {self.pot_usage[sel_slug]})")
+            elif valid_pays:
+                sel_pay = min(valid_pays, key=lambda p: self.pay_usage.get(to_slug(p), 0))
+                sel_pay_slug = to_slug(sel_pay)
+                self.pay_usage[sel_pay_slug] = self.pay_usage.get(sel_pay_slug, 0) + 1
+                used_teachers[f"{h}-{sel_pay_slug}"] = True
+                others = [p for p in valid_pays if p != sel_pay]
+                res_txt = f"PAGAMENTO: {sel_pay}"
+                if others:
+                    res_txt += f" (altri: {', '.join(others)})"
+                tag = "pagamento"
 
             if source != 'alt':
                 alt = self.dm.db_alt.get(day, {}).get(h, {}).get(cls)
                 if alt:
                     a_slug = to_slug(alt)
-                    is_a_absent = (a_slug in blacklist) or (a_slug in short_leaves and h in short_leaves[a_slug])
-                    if not is_a_absent:
+                    if not is_teacher_absent(a_slug, h):
                         alt_note = f"ALTERNATIVA: {alt} (Non avvalentesi)"
                         if tag == "scoperta":
                             res_txt = f"CLASSE SCOPERTA\n{alt_note}"
@@ -233,12 +260,9 @@ class SubstitutionEngine:
                     for h in range(1, 9):
                         if h in self.dm.db_main[cls][day]:
                             cell = self.dm.db_main[cls][day][h]
-                            clean_txt = re.sub(r'[\-\/\.;&,]', ' ', cell['text'].upper())
-                            tokens = [to_slug(w) for w in clean_txt.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
+                            tokens = [to_slug(w) for w in tokenize_cell(cell['text'])]
                             if teacher_slug in tokens:
                                 covered_hours.add(h)
-                                # Anti-duplicato per compresenza: se per questa classe e ora (nello stesso gruppo)
-                                # è già stata generata una sostituzione da un altro compresente, unisci i docenti e salta
                                 existing_idx = next((i for i, r in enumerate(results) if r[0] == cls and r[1] == h), None)
                                 if existing_idx is not None and not cell.get('blocked'):
                                     prev_r = results[existing_idx]
@@ -260,7 +284,7 @@ class SubstitutionEngine:
                     if h_int in covered_hours or cls_matches_absent(cls, absent_classes_slugs):
                         continue
                     covered_hours.add(h_int)
-                    existing_idx = next((i for i, r in enumerate(results) if r[0] == cls and r[1] == h_int), None)
+                    existing_idx = next((i for i, r in enumerate(results) if classes_match(r[0], cls) and r[1] == h_int), None)
                     if existing_idx is not None:
                         prev_r = results[existing_idx]
                         prev_slugs = str(prev_r[5]).split(',')
@@ -269,9 +293,6 @@ class SubstitutionEngine:
                             results[existing_idx] = (prev_r[0], prev_r[1], prev_r[2], prev_r[3], prev_r[4], combined_slugs)
                         continue
                     process_entry(cls, h_int, {'text': f'(Da Personale: {teacher_slug})', 'blocked': []}, 'pers', teacher_slug)
-
-            # Nota: I docenti di sostegno assenti non generano sostituzione se il curricolare è presente.
-            # Vengono utilizzati unicamente come compresenza a copertura del curricolare assente.
 
         # Fase 2: orario alternativa
         if day in self.dm.db_alt:
@@ -284,8 +305,7 @@ class SubstitutionEngine:
                                     continue
                                 if teacher_slug in short_leaves and h not in short_leaves[teacher_slug]:
                                     continue
-                                # Se è già stata individuata una sostituzione per questa classe+ora, salta
-                                if any(r[0] == cls and r[1] == h for r in results):
+                                if any(classes_match(r[0], cls) and r[1] == h for r in results):
                                     continue
                                 rel_note = " (Religione presente)" if (
                                     cls in self.dm.db_main and day in self.dm.db_main[cls] and h in self.dm.db_main[cls][day]

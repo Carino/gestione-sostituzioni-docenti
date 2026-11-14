@@ -1,6 +1,7 @@
 """
 gestione_sostituzioni.database
-Classe DatabaseHandler: persistenza dati tramite SQLite.
+Classe DatabaseHandler: persistenza dati tramite SQLite (v4.0).
+Include gestione piani giornalieri (storico), backup automatici e statistiche.
 """
 
 import os
@@ -9,9 +10,11 @@ import shutil
 import sqlite3
 import logging
 from datetime import datetime, timedelta
+from typing import Dict, List, Tuple, Any, Optional
 
 from .config import Configuration
 from .data_manager import DataManager
+from .utils import to_slug
 
 logger = logging.getLogger("GestioneSostituzioni.Database")
 
@@ -22,9 +25,9 @@ class DatabaseHandler:
     def __init__(self):
         self.db_path = Configuration.get_db_path()
 
-        # [MIGRATION] If old local DB exists and new one doesn't, copy it
+        # [MIGRATION] Se esiste un DB locale non vuoto e non esiste quello in Application Support, copialo
         bundled_db = Configuration.resource_path(Configuration.DB_NAME)
-        if os.path.exists(bundled_db) and not os.path.exists(self.db_path):
+        if os.path.exists(bundled_db) and os.path.getsize(bundled_db) > 0 and not os.path.exists(self.db_path):
             try:
                 shutil.copy2(bundled_db, self.db_path)
                 logger.info(f"Database migrato da '{bundled_db}' a '{self.db_path}'")
@@ -35,6 +38,34 @@ class DatabaseHandler:
         """Restituisce una connessione al database SQLite."""
         return sqlite3.connect(self.db_path)
 
+    def create_backup(self, tag: str = "auto") -> Optional[str]:
+        """Crea un backup automatico con rotazione (mantiene gli ultimi 10)."""
+        if not os.path.exists(self.db_path):
+            return None
+        try:
+            bkp_dir = Configuration.get_backup_dir()
+            os.makedirs(bkp_dir, exist_ok=True)
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            bkp_path = os.path.join(bkp_dir, f"backup_{tag}_{ts}.sqlite")
+            shutil.copy2(self.db_path, bkp_path)
+
+            # Rotazione: mantieni al massimo 10 backup
+            files = sorted(
+                [os.path.join(bkp_dir, f) for f in os.listdir(bkp_dir) if f.endswith(".sqlite")],
+                key=os.path.getmtime
+            )
+            while len(files) > 10:
+                old = files.pop(0)
+                try:
+                    os.remove(old)
+                except Exception:
+                    pass
+            logger.info(f"Backup database creato: {bkp_path}")
+            return bkp_path
+        except Exception as e:
+            logger.warning(f"Impossibile creare backup database: {e}")
+            return None
+
     def setup(self):
         """Crea le tabelle necessarie se non esistono."""
         with self.get_connection() as conn:
@@ -42,9 +73,16 @@ class DatabaseHandler:
             c.execute('''CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)''')
             c.execute('''CREATE TABLE IF NOT EXISTS data_store (key TEXT PRIMARY KEY, json_data TEXT)''')
             c.execute('''CREATE TABLE IF NOT EXISTS preview_store (key TEXT PRIMARY KEY, content TEXT)''')
-            # New Stats table
             c.execute('''CREATE TABLE IF NOT EXISTS daily_stats (date TEXT PRIMARY KEY, absent_count INTEGER, total_teachers INTEGER, details TEXT)''')
-            # Attempt migration for existing DBs
+            c.execute('''CREATE TABLE IF NOT EXISTS confirmed_plans (
+                            date TEXT PRIMARY KEY,
+                            day_name TEXT,
+                            absent_text TEXT,
+                            short_text TEXT,
+                            classes_text TEXT,
+                            rows_json TEXT,
+                            confirmed_at TEXT
+                        )''')
             try:
                 c.execute("ALTER TABLE daily_stats ADD COLUMN details TEXT")
             except Exception:
@@ -52,12 +90,11 @@ class DatabaseHandler:
             conn.commit()
         logger.info("Database inizializzato correttamente")
 
-    def accumulate_daily_stats(self, new_details_dict, tot_teachers):
+    def accumulate_daily_stats(self, new_details_dict: Dict[str, int], tot_teachers: int, target_date: Optional[str] = None):
         """
-        Salva le statistiche giornaliere con strategia sostitutiva
-        (ogni pressione di PROCEDI nello stesso giorno sostituisce i dati).
+        Salva le statistiche giornaliere con strategia sostitutiva per la data specificata.
         """
-        today = datetime.now().strftime("%Y-%m-%d")
+        day_str = target_date or datetime.now().strftime("%Y-%m-%d")
         count = len(new_details_dict)
         details_json = json.dumps(new_details_dict)
 
@@ -65,10 +102,82 @@ class DatabaseHandler:
             c = conn.cursor()
             c.execute(
                 "INSERT OR REPLACE INTO daily_stats (date, absent_count, total_teachers, details) VALUES (?, ?, ?, ?)",
-                (today, count, tot_teachers, details_json)
+                (day_str, count, tot_teachers, details_json)
             )
             conn.commit()
-        logger.info(f"Statistiche giornaliere aggiornate: {count} docenti assenti su {tot_teachers} totali")
+        logger.info(f"Statistiche giornaliere aggiornate ({day_str}): {count} docenti assenti su {tot_teachers} totali")
+
+    def save_confirmed_plan(self, date_str: str, day_name: str, absent_text: str,
+                            short_text: str, classes_text: str, rows: List[Tuple[Any, ...]]):
+        """Salva un prospetto giornaliero confermato nello storico."""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        rows_json = json.dumps(rows, ensure_ascii=False)
+        with self.get_connection() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO confirmed_plans
+                   (date, day_name, absent_text, short_text, classes_text, rows_json, confirmed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (date_str, day_name, absent_text, short_text, classes_text, rows_json, now_str)
+            )
+            conn.commit()
+        logger.info(f"Prospetto confermato salvato per {date_str} ({day_name}): {len(rows)} righe")
+
+    def get_confirmed_plans(self) -> List[Dict[str, Any]]:
+        """Restituisce l'elenco dei prospetti confermati, dal più recente."""
+        with self.get_connection() as conn:
+            c = conn.cursor()
+            c.execute("""SELECT date, day_name, absent_text, short_text, classes_text, rows_json, confirmed_at
+                         FROM confirmed_plans ORDER BY date DESC""")
+            out = []
+            for r in c.fetchall():
+                try:
+                    rows = json.loads(r[5]) if r[5] else []
+                except Exception:
+                    rows = []
+                out.append({
+                    'date': r[0],
+                    'day_name': r[1],
+                    'absent_text': r[2] or '',
+                    'short_text': r[3] or '',
+                    'classes_text': r[4] or '',
+                    'rows': rows,
+                    'confirmed_at': r[6] or ''
+                })
+            return out
+
+    def delete_confirmed_plan(self, date_str: str):
+        """Elimina un prospetto dallo storico."""
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM confirmed_plans WHERE date = ?", (date_str,))
+            conn.commit()
+
+    def get_historical_substitute_usage(self) -> Tuple[Dict[str, int], Dict[str, int]]:
+        """
+        Calcola dai prospetti confermati quante volte ciascun docente è stato
+        impiegato in potenziamento o ore a pagamento.
+        """
+        pot_counts: Dict[str, int] = {}
+        pay_counts: Dict[str, int] = {}
+        try:
+            plans = self.get_confirmed_plans()
+            for p in plans:
+                for row in p.get('rows', []):
+                    if len(row) >= 5:
+                        sub_txt = str(row[3]).splitlines()[0]
+                        tag = str(row[4])
+                        if tag == 'potenziamento' or sub_txt.upper().startswith('POTENZIAMENTO:'):
+                            name = sub_txt.split(':', 1)[-1].split('(')[0].strip()
+                            slug = to_slug(name)
+                            if slug:
+                                pot_counts[slug] = pot_counts.get(slug, 0) + 1
+                        elif tag == 'pagamento' or sub_txt.upper().startswith('PAGAMENTO:'):
+                            name = sub_txt.split(':', 1)[-1].split('(')[0].strip()
+                            slug = to_slug(name)
+                            if slug:
+                                pay_counts[slug] = pay_counts.get(slug, 0) + 1
+        except Exception as e:
+            logger.debug(f"Errore calcolo storico sostituzioni: {e}")
+        return pot_counts, pay_counts
 
     def get_stats(self):
         """
@@ -91,7 +200,7 @@ class DatabaseHandler:
         m_n, m_d = 0, 0
         t_n, t_d = 0, 0
 
-        agg_details = {}  # "Teacher": hours
+        agg_details = {}
 
         for r in rows:
             dt, count, total, det_str = r
@@ -105,7 +214,6 @@ class DatabaseHandler:
                     m_n += count
                     m_d += total
 
-            # Aggregate hours
             if det_str:
                 try:
                     d_map = json.loads(det_str)
@@ -121,6 +229,7 @@ class DatabaseHandler:
 
     def reset_stats(self):
         """Azzera tutte le statistiche."""
+        self.create_backup("before_reset_stats")
         with self.get_connection() as conn:
             conn.execute("DELETE FROM daily_stats")
             conn.commit()
@@ -184,7 +293,6 @@ class DatabaseHandler:
                 c = conn.cursor()
                 curr = c.execute("SELECT key, value FROM settings")
                 settings = dict(curr.fetchall())
-                # Caselle giornaliere sempre pulite all'avvio
                 dm.text_absent = ""
                 dm.text_short = ""
                 dm.text_classes = ""
@@ -196,7 +304,6 @@ class DatabaseHandler:
                 curr = c.execute("SELECT key, content FROM preview_store")
                 dm.preview_data = dict(curr.fetchall())
 
-                # Re-parse from raw content to ensure robustness
                 if 'main' in dm.preview_data:
                     dm.parse_main(dm.preview_data['main'], is_path=False)
                 if 'pers' in dm.preview_data:
@@ -222,6 +329,11 @@ class DatabaseHandler:
         logger.info(f"Database esportato in: {destination_path}")
 
     def import_db(self, source_path: str):
-        """Importa un database da un file esterno."""
+        """Importa un database da un file esterno previa verifica e backup."""
+        # Verifica minima integrità SQLite
+        with sqlite3.connect(source_path) as test_conn:
+            test_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        self.create_backup("before_import")
         shutil.copy2(source_path, self.db_path)
+        self.setup()
         logger.info(f"Database importato da: {source_path}")

@@ -264,7 +264,7 @@
     <header class="header">
         <h1>I.P.S.A.R. - I.P.S.E.O.A. Alberghiero Sassari</h1>
         <p>Manuale Utente Ufficiale — Applicazione Gestione Sostituzioni Docenti</p>
-        <div class="version-badge">Versione 3.3 • Aggiornato al 31 Ottobre 2026</div>
+        <div class="version-badge">Versione 4.0 (PySide6) • Aggiornato al 10 Novembre 2026</div>
     </header>
 
     <div class="container">
@@ -278,10 +278,10 @@
                 <li><a href="#flusso">3. Procedura Operativa Giornaliera</a></li>
                 <li><a href="#algoritmo">4. Logica di Assegnazione e Priorità</a></li>
                 <li><a href="#alternativa">5. Materia Alternativa e Religione</a></li>
-                <li><a href="#menu-interattivo">6. Menu Contestuale (Tasto Destro)</a></li>
+                <li><a href="#menu-interattivo">6. Menu Contestuale (Tasto Destro) e Pannello Alternative</a></li>
                 <li><a href="#esportazione">7. Esportazione (Word, PDF, Excel)</a></li>
-                <li><a href="#database">8. Gestione Database e Persistenza</a></li>
-                <li><a href="#novita-v3">⭐ 9. Novità e Aggiornamenti Versione 3.3</a></li>
+                <li><a href="#database">8. Gestione Database, Storico e Backup</a></li>
+                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.0</a></li>
             </ul>
         </nav>
 
@@ -480,13 +480,16 @@
 
         <!-- SEZIONE 6 -->
         <section id="menu-interattivo" class="card">
-            <h2>🖱️ 6. Menu Contestuale (Tasto Destro) e Doppio Clic</h2>
-            <p>Facendo clic con il <strong>tasto destro del mouse</strong> (o <code>Control + Clic</code> su Mac) oppure facendo <strong>doppio clic</strong> su qualsiasi riga della tabella delle sostituzioni, si apre il menu contestuale con le seguenti azioni rapide:</p>
+            <h2>🖱️ 6. Modifica Diretta in Cella, Ordinamento Intestazioni e Note Rapide</h2>
+            <p>La tabella delle sostituzioni di <strong>Versione 4.0</strong> offre massima flessibilità sia per la digitazione manuale sia per la consultazione e l'assegnazione guidata:</p>
             <ul>
-                <li><strong>✅ Segna come Coperta:</strong> Imposta la sostituzione su "COPERTA MANUALMENTE" e colora la riga di verde salvia chiaro <span class="tag-pill pill-coperta">COPERTA</span> (utile quando l'ora viene coperta internamente).</li>
-                <li><strong>✏️ Modifica Sostituto (o Doppio Clic):</strong> Apre una finestra di dialogo interattiva con un <strong>menu a tendina</strong> contenente tutti i docenti effettivamente disponibili a quell'ora (docenti liberati da classi assenti, sostegno, potenziamento, ore a pagamento). Consente di selezionare con un clic il docente preferito (es. scegliere il docente di sostegno invece del curriculare) o di inserire un nominativo personalizzato, aggiornando all'istante sia il testo sia il colore della riga.</li>
+                <li><strong>🔄 Ordinamento Dinamico per Intestazione (Un Clic):</strong> Cliccando sull'intestazione di qualsiasi colonna (<em>CLASSE</em>, <em>ORA</em>, <em>SITUAZIONE</em> o <em>SOSTITUZIONE ASSEGNATA</em>), l'intera tabella viene immediatamente riordinata in ordine crescente o decrescente (con freccia visiva 🔼/🔽). Consente di ordinare le sostituzioni per classe (1A, 1B, 2A...), cronologicamente per ora (1ª, 2ª, 3ª...) o in ordine alfabetico per nome del docente assente.</li>
+                <li><strong>✍️ Modifica Diretta in Cella (Doppio Clic o F2):</strong> È possibile fare doppio clic su qualunque cella della tabella (in particolare su <em>Situazione</em> o <em>Sostituzione</em>) e digitare qualsiasi annotazione libera (es. <code>LA CLASSE ESCE ALLE ORE 15,15</code> oppure <code>LA CLASSE ENTRA ALLA 2ª ORA</code>). Premendo Invio, il colore della riga e i contatori delle ore scoperte si aggiornano all'istante, e il testo personalizzato viene esportato fedelmente in Word, PDF ed Excel.</li>
+                <li><strong>✏️ Modifica Sostituto o Nota:</strong> Apre una finestra di dialogo interattiva con un menu a tendina contenente i docenti disponibili calcolati dal motore, oltre a pulsanti rapidi predefiniti (es. <em>Esce alle 15:15</em>, <em>Entra 2ª ora</em>, <em>Coperta</em>, <em>Scoperta</em>).</li>
+                <li><strong>🚪 Uscite ed Entrate Rapide (Tasto Destro o Pannello Laterale):</strong> Dal menu contestuale o dai comandi veloci nel pannello destro è possibile impostare con un solo clic <code>LA CLASSE ESCE ALLE ORE 15,15</code> o specificare un orario a piacere.</li>
+                <li><strong>✅ Segna come Coperta / ⛔ Segna come Scoperta:</strong> Alterna rapidamente lo stato della riga marcandola come coperta manualmente o classe scoperta.</li>
                 <li><strong>🗑️ Rimuovi Riga:</strong> Elimina la riga selezionata dalla tabella.</li>
-                <li><strong>📋 Copia Riga:</strong> Copia i dati della riga negli appunti di sistema per incollarli in altre applicazioni.</li>
+                <li><strong>📋 Copia Riga:</strong> Copia i dati negli appunti per incollarli altrove.</li>
             </ul>
         </section>
 
@@ -521,70 +524,34 @@
             </ul>
         </section>
 
-        <!-- SEZIONE 9: NOVITÀ VERSIONE 3.3 -->
-        <section id="novita-v3" class="card" style="border: 2px solid var(--primary); background: #FCFDFE;">
-            <h2>⭐ 9. Novità e Aggiornamenti Versione 3.3</h2>
-            <p>La <strong>Versione 3.3 (31 Ottobre 2026)</strong> introduce le seguenti importanti novità funzionali:</p>
+        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.0 -->
+        <section id="novita-v4" class="card" style="border: 2px solid var(--primary); background: #FCFDFE;">
+            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.0 (10 Novembre 2026)</h2>
+            <p>La <strong>Versione 4.0</strong> introduce la nuova architettura con interfaccia grafica moderna <strong>PySide6 (Qt 6)</strong> e un motore di calcolo profondamente potenziato:</p>
             <ul>
-                <li><strong>Selezione con caselle di spunta (checkbox) e tasto "⚡ Applica a 'Da Sostituire'":</strong> direttamente dai riquadri dei <em>Docenti Assenti</em> e dei <em>Permessi Brevi</em>, un comodo popup con caselle di spunta permette di selezionare rapidamente i soli docenti che si desidera sostituire e inviarli con un clic nella casella <em>Docenti da Sostituire</em>, con opzioni rapide "Tutti" e "Nessuno".</li>
-                <li><strong>Correzione riepilogo "Docenti Fuori Sede" (Word, PDF, Excel):</strong> i docenti con permesso breve orario vengono ora correttamente esclusi dal conteggio e dalla colonna dei <em>Docenti Fuori Sede</em>, rimanendo collocati unicamente nella loro colonna di pertinenza <em>Permessi Brevi</em>.</li>
-                <li><strong>Menu a tendina a comparsa per l'immissione giornaliera:</strong> integrazione di selettori a tendina dinamici sotto ciascuna delle tre caselle (Docenti Assenti, Permessi Brevi e Classi Assenti).</li>
-                <li><strong>Risoluzione automatica delle omonimie:</strong> la selezione di un docente dalla tendina inserisce istantaneamente il nominativo abbreviato corretto riconosciuto dal motore (es. <code>BASSUI</code>, <code>BASSUP</code>, <code>CANUL</code>, <code>CANUPA</code>, <code>CANUP</code>, <code>SINI</code>, <code>SINIFRA</code>), azzerando ogni rischio di errore di battitura.</li>
-                <li><strong>Selettore rapido delle ore per i Permessi Brevi:</strong> scelta intuitiva dell'intervallo orario (da ora X a ora Y) con calcolo automatico della sequenza delle ore.</li>
-                <li><strong>Flessibilità totale:</strong> la modalità classica di scrittura e di copia-incolla rapido da circolari rimane pienamente operativa e coesiste con le tendine.</li>
+                <li><strong>Interfaccia moderna con Barra Laterale (Sidebar):</strong> navigazione intuitiva suddivisa in 4 aree operative (<em>📅 Oggi</em>, <em>🗂 Orari e Dati</em>, <em>🕘 Storico Prospetti</em>, <em>📊 Statistiche</em>), con design flat e colori nativi su macOS e Windows.</li>
+                <li><strong>Pannello Laterale «Alternative per l'Ora»:</strong> selezionando qualsiasi riga della tabella delle sostituzioni, il pannello destro mostra immediatamente tutte le opzioni di copertura disponibili per quell'ora (compresenze, sostegno, docenti liberati da classi assenti, disposizioni orarie, potenziamento e pagamento) con la motivazione trasparente, permettendo di assegnare qualsiasi alternativa con un solo clic.</li>
+                <li><strong>Selettore Data con Calendario e Sincronizzazione Giorno:</strong> associazione immediata della data odierna (o di una data futura) con il giorno della settimana corrispondente (Lunedì–Sabato).</li>
+                <li><strong>Archivio Storico Prospetti Confermati:</strong> con il pulsante <em>✔ Conferma Prospetto Odierno</em>, il prospetto viene salvato nello storico persistente del database, consultabile e ricaricabile in qualsiasi momento.</li>
+                <li><strong>Integrazione Ore a Disposizione (D / DISP):</strong> il motore riconosce le ore a disposizione caricate dall'Orario Personale (Riquadro 2) e le assegna prioritariamente prima di ricorrere al potenziamento o alle ore a pagamento.</li>
+                <li><strong>Rotazione Round-Robin Estesa ed Equa:</strong> bilanciamento equo sia per i docenti di potenziamento sia per le ore a pagamento, calcolato sullo storico dei prospetti confermati.</li>
+                <li><strong>Confronto Rigoroso delle Classi:</strong> eliminati i falsi positivi nelle classi (ad es. l'assenza della classe <code>3A</code> non libera più i docenti della <code>3ACC</code>).</li>
+                <li><strong>Protezione dei Cognomi Reali:</strong> docenti con cognomi omonimi a materie o termini scolastici (es. <em>Sala, Francese, Converso, Georgi</em>) non vengono più erroneamente esclusi dai pool di supplenza.</li>
+                <li><strong>Backup Automatici del Database:</strong> rotazione automatica di sicurezza degli archivi prima di qualsiasi importazione o reset.</li>
             </ul>
 
-            <h3>Novità introdotte con la Versione 3.1 (5 Ottobre 2026)</h3>
+            <h3>Archivio Novità Versione 3.3 (31 Ottobre 2026)</h3>
             <ul>
-                <li><strong>Classi con due blocchi nell'orario generale:</strong> i blocchi <code>CLASSE ...</code> duplicati (classe sdoppiata tra laboratorio di cucina e di sala) vengono uniti nello stesso orario della classe, senza più cancellare le ore del primo blocco.</li>
-                <li><strong>Gruppi sdoppiati:</strong> i docenti dei due gruppi nella stessa ora non vengono proposti come compresenza l'uno dell'altro.</li>
-                <li><strong>Selezione file su macOS:</strong> nel filtro "Tutti i formati supportati" i file Excel non risultano più in grigio.</li>
-                <li><strong>Regole di scrittura dei nomi</strong> e priorità aggiornate con Orario Personale e Docenti Sostegno (sezione 4).</li>
+                <li><strong>Selezione con caselle di spunta (checkbox) e tasto "⚡ Applica a 'Da Sostituire'":</strong> invio rapido dei docenti selezionati alla casella dei filtri.</li>
+                <li><strong>Correzione riepilogo "Docenti Fuori Sede" (Word, PDF, Excel):</strong> esclusione dei docenti in permesso breve orario dal conteggio dei fuori sede.</li>
+                <li><strong>Selettore rapido delle ore per i Permessi Brevi:</strong> scelta dell'intervallo orario con calcolo automatico della sequenza delle ore.</li>
             </ul>
-
-            <h3>Novità introdotte con la Versione 3.0 (Settembre 2026)</h3>
-            <p>La <strong>Versione 3.0</strong> ha rappresentato un'evoluzione fondamentale del software, con significativi perfezionamenti architetturali, algoritmici e grafici:</p>
-
-            <div class="feature-grid">
-                <div class="feature-item" style="border-left: 4px solid #1565C0;">
-                    <h4>1. Esportazione Word A Colori / B/N</h4>
-                    <p>Aggiunta la possibilità di scegliere tra esportazione a colori (con evidenziazione fedele delle sostituzioni) e bianco/nero per la stampa tradizionale.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #4CAF50;">
-                    <h4>2. Materia Alternativa Intelligente</h4>
-                    <p>Risolto il caso in cui il docente di alternativa era assente e religione presente: ora viene assegnato regolarmente il sostituto per i non avvalentesi, mantenendo un solo docente se mancano entrambi.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #FF9800;">
-                    <h4>3. Grafica Tabella Anti-Taglio</h4>
-                    <p>Altezza riga portata a 52px con colonna espandibile: il testo su due righe per la materia alternativa non viene più troncato a metà.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #9C27B0;">
-                    <h4>4. Avvio Pulito dell'Applicazione</h4>
-                    <p>Ad ogni apertura e riavvio del programma le caselle dei docenti assenti, permessi brevi e classi assenti si presentano completamente ripulite.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #009688;">
-                    <h4>5. Menu Contestuale Tasto Destro</h4>
-                    <p>Aggiunta interazione rapida sulla tabella: Segna come Coperta, Modifica manuale del sostituto, Rimuovi riga e Copia.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #E91E63;">
-                    <h4>6. Equità Round-Robin Potenziamento</h4>
-                    <p>Algoritmo bilanciato per l'assegnazione dei docenti di potenziamento, distribuendo uniformemente il carico di lavoro.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #3F51B5;">
-                    <h4>7. Anti-Sovrapposizione Pagamento</h4>
-                    <p>Impedita l'assegnazione dello stesso docente su ore contemporanee a pagamento, con indicazione degli altri docenti idonei.</p>
-                </div>
-                <div class="feature-item" style="border-left: 4px solid #795548;">
-                    <h4>8. Editor CSV Anti-Troncamento</h4>
-                    <p>Preservazione integrale dei dati delle tabelle CSV anche oltre il limite massimo di visualizzazione a schermo, senza perdita di righe.</p>
-                </div>
-            </div>
         </section>
 
     </div>
 
     <footer class="footer">
-        <p><strong>Gestione Sostituzioni 3.3</strong> — Software per Istituti Scolastici</p>
+        <p><strong>Gestione Sostituzioni 4.0 (PySide6)</strong> — Software per Istituti Scolastici</p>
         <p>© 2026 Mario Carta • Tutti i diritti riservati</p>
     </footer>
 

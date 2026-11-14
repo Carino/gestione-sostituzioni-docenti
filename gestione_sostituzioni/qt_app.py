@@ -1,0 +1,2130 @@
+"""
+gestione_sostituzioni.qt_app
+Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.0.
+Organizzata con sidebar di navigazione, percorso giornaliero guidato,
+pannello laterale interattivo delle alternative, archivio storico e statistiche.
+"""
+
+import os
+import re
+import sys
+import logging
+from datetime import datetime
+from typing import Dict, List, Tuple, Any, Optional
+
+from PySide6.QtCore import Qt, QDate, QTime, QTimer
+from PySide6.QtGui import QIcon, QFont, QColor, QBrush, QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QGridLayout, QStackedWidget, QPushButton, QLabel, QLineEdit,
+    QTextEdit, QComboBox, QDateEdit, QTableWidget, QTableWidgetItem,
+    QHeaderView, QFrame, QSplitter, QScrollArea, QMenu, QMessageBox,
+    QFileDialog, QButtonGroup, QAbstractItemView, QCompleter, QInputDialog
+)
+
+from .config import Configuration
+from .data_manager import DataManager
+from .database import DatabaseHandler
+from .engine import SubstitutionEngine
+from .utils import to_slug, normalize_class, get_hour
+from .exporters import (
+    export_to_excel, export_to_word, generate_print_preview_html,
+    generate_stats_html, open_html_in_browser, compute_off_site_text,
+    HAS_DOCX, HAS_OPENPYXL
+)
+from .qt_dialogs import (
+    QtEditorDialog, AboutDialog, GuideDialog, WordExportModeDialog,
+    TeacherSelectionDialog, EditSubstituteDialog
+)
+
+logger = logging.getLogger("GestioneSostituzioni.QtApp")
+
+
+# ── Fogli di stile QSS (Modern Flat / Slate Theme) ───────────────────────────
+QSS_STYLE = """
+QMainWindow {
+    background-color: #F8FAFC;
+    color: #0F172A;
+}
+
+QWidget {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    color: #0F172A;
+}
+
+/* Sidebar */
+#SidebarFrame {
+    background-color: #0F172A;
+    border-right: 1px solid #1E293B;
+}
+
+#SidebarTitle {
+    color: #F8FAFC;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+}
+
+#SidebarSubtitle {
+    color: #38BDF8;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+QPushButton.NavButton {
+    background-color: transparent;
+    color: #94A3B8;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 14px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QPushButton.NavButton:hover {
+    background-color: #1E293B;
+    color: #F8FAFC;
+}
+
+QPushButton.NavButton:checked {
+    background-color: #0284C7;
+    color: #FFFFFF;
+}
+
+/* Header & Banner */
+#TopHeaderBar {
+    background-color: #FFFFFF;
+    border-bottom: 1px solid #E2E8F0;
+    padding: 10px 16px;
+}
+
+#PageTitle {
+    font-size: 20px;
+    font-weight: 800;
+    color: #0F172A;
+}
+
+/* Cards e Riquadri */
+QFrame.CardFrame {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+
+QFrame.FileCard {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+}
+
+QLabel.CardTitle {
+    font-size: 13px;
+    font-weight: 700;
+    color: #1E293B;
+}
+
+/* Pulsanti */
+QPushButton#PrimaryGreenBtn {
+    background-color: #16A34A;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 16px;
+    font-weight: 700;
+    font-size: 13px;
+}
+QPushButton#PrimaryGreenBtn:hover { background-color: #15803D; }
+
+QPushButton#PrimaryBlueBtn {
+    background-color: #0284C7;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-weight: 700;
+    font-size: 13px;
+}
+QPushButton#PrimaryBlueBtn:hover { background-color: #0369A1; }
+
+QPushButton#SecondaryBtn {
+    background-color: #FFFFFF;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-weight: 600;
+}
+QPushButton#SecondaryBtn:hover {
+    background-color: #F1F5F9;
+    border-color: #94A3B8;
+}
+
+QPushButton#DangerBtn {
+    background-color: #FEE2E2;
+    color: #DC2626;
+    border: 1px solid #FCA5A5;
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-weight: 600;
+}
+QPushButton#DangerBtn:hover { background-color: #F87171; color: #FFFFFF; }
+
+/* Tabelle */
+QTableWidget {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    gridline-color: #E2E8F0;
+    selection-background-color: #DBEAFE;
+    selection-color: #0F172A;
+}
+
+QHeaderView::section {
+    background-color: #1E293B;
+    color: #FFFFFF;
+    font-weight: 700;
+    padding: 6px 8px;
+    border: none;
+    border-right: 1px solid #334155;
+}
+
+/* Input Fields */
+QLineEdit, QComboBox, QDateEdit, QTextEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 5px 8px;
+    color: #0F172A;
+}
+
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QTextEdit:focus {
+    border: 2px solid #0284C7;
+}
+
+/* Badge Contatori */
+QLabel.PillCounter {
+    background-color: #F1F5F9;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    border-radius: 12px;
+    padding: 3px 10px;
+    font-weight: 700;
+    font-size: 12px;
+}
+"""
+
+
+class SortableTableWidgetItem(QTableWidgetItem):
+    """QTableWidgetItem con supporto a chiavi di ordinamento naturale (es. numeri di ora, classi, date)."""
+
+    def __init__(self, text: str, sort_key: Any = None):
+        super().__init__(text)
+        self.sort_key = sort_key if sort_key is not None else text.upper()
+
+    def __lt__(self, other):
+        if isinstance(other, SortableTableWidgetItem):
+            try:
+                return self.sort_key < other.sort_key
+            except TypeError:
+                return str(self.sort_key) < str(other.sort_key)
+        return super().__lt__(other)
+
+
+class DropFileBox(QFrame):
+    """Riquadro di caricamento file con supporto a Drag & Drop, Anteprima e Svuota."""
+
+    def __init__(self, key: str, title: str, accent_color: str, parent=None,
+                 on_load=None, on_preview=None, on_clear=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.key = key
+        self.title = title
+        self.accent_color = accent_color
+        self.on_load = on_load
+        self.on_preview = on_preview
+        self.on_clear = on_clear
+
+        self.setObjectName("FileCard")
+        self.setProperty("class", "FileCard")
+        self.setStyleSheet(f"""
+            QFrame#FileCard_{key} {{
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-left: 5px solid {accent_color};
+                border-radius: 8px;
+            }}
+        """)
+        self.setObjectName(f"FileCard_{key}")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        lbl_t = QLabel(title)
+        lbl_t.setStyleSheet(f"font-weight: 800; font-size: 13px; color: {accent_color};")
+        hdr.addWidget(lbl_t)
+        hdr.addStretch()
+
+        self.lbl_status = QLabel("Nessun dato")
+        self.lbl_status.setStyleSheet("color: #64748B; font-size: 12px; font-weight: 600;")
+        hdr.addWidget(self.lbl_status)
+        layout.addLayout(hdr)
+
+        self.lbl_path = QLabel("Trascina qui il file (Excel o CSV) oppure clicca Carica")
+        self.lbl_path.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        self.lbl_path.setWordWrap(True)
+        layout.addWidget(self.lbl_path)
+
+        b_row = QHBoxLayout()
+        btn_prev = QPushButton("👁 Anteprima")
+        btn_prev.setObjectName("SecondaryBtn")
+        btn_prev.setCursor(Qt.PointingHandCursor)
+        btn_prev.clicked.connect(self._preview)
+        b_row.addWidget(btn_prev)
+
+        btn_clear = QPushButton("🗑️ Svuota")
+        btn_clear.setObjectName("DangerBtn")
+        btn_clear.setCursor(Qt.PointingHandCursor)
+        btn_clear.clicked.connect(self._clear)
+        b_row.addWidget(btn_clear)
+
+        b_row.addStretch()
+
+        btn_load = QPushButton("📂 Carica...")
+        btn_load.setObjectName("PrimaryBlueBtn")
+        btn_load.setCursor(Qt.PointingHandCursor)
+        btn_load.clicked.connect(self._browse)
+        b_row.addWidget(btn_load)
+
+        layout.addLayout(b_row)
+
+    def set_loaded_info(self, text: str, is_loaded: bool = True, path_info: str = ""):
+        if is_loaded:
+            self.lbl_status.setText(f"✓ {text}")
+            self.lbl_status.setStyleSheet("color: #16A34A; font-weight: 700; font-size: 12px;")
+            if path_info:
+                self.lbl_path.setText(os.path.basename(path_info))
+        else:
+            self.lbl_status.setText("Nessun dato")
+            self.lbl_status.setStyleSheet("color: #64748B; font-weight: 600; font-size: 12px;")
+            self.lbl_path.setText("Trascina qui il file (Excel o CSV) oppure clicca Carica")
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+        if urls:
+            path = urls[0].toLocalFile()
+            if path and path.lower().endswith(('.csv', '.xlsx', '.xls', '.xlsm', '.xltx')):
+                if self.on_load:
+                    self.on_load(self.key, path)
+
+    def _browse(self):
+        filetypes = "Tutti i formati supportati (*.xlsx *.xls *.xlsm *.csv);;File Excel (*.xlsx *.xls *.xlsm);;File CSV (*.csv);;Tutti i file (*.*)"
+        path, _ = QFileDialog.getOpenFileName(self, f"Seleziona file per {self.title}", "", filetypes)
+        if path and self.on_load:
+            self.on_load(self.key, path)
+
+    def _preview(self):
+        if self.on_preview:
+            self.on_preview(self.key, self.title)
+
+    def _clear(self):
+        if self.on_clear:
+            self.on_clear(self.key, self.title)
+
+
+class QtApp(QMainWindow):
+    """Finestra principale dell'applicazione Gestione Sostituzioni v4.0."""
+
+    def __init__(self):
+        super().__init__()
+        self.dm = DataManager()
+        self.db = DatabaseHandler()
+        self.db.setup()
+        self.db.load_state(self.dm)
+        self.engine = SubstitutionEngine(self.dm)
+
+        self.setWindowTitle(f"{Configuration.APP_NAME} {Configuration.APP_VERSION}")
+        self.resize(1480, 940)
+        self.setMinimumSize(1180, 720)
+        self.setStyleSheet(QSS_STYLE)
+
+        self.temp_files: List[str] = []
+        self.loaded_paths: Dict[str, str] = {}
+        self.teacher_abbr_map: Dict[str, str] = {}
+        self.current_results: List[Tuple[Any, ...]] = []
+        self.file_boxes: Dict[str, DropFileBox] = {}
+        self._populating_table: bool = False
+        self._updating_cell: bool = False
+
+        self.setup_icons()
+        self.setup_menu_bar()
+        self.setup_main_layout()
+
+        # Carica contatori storici per una rotazione equa nel tempo
+        self._sync_historical_engine_usage()
+
+        self.refresh_all_data_views()
+        self.update_stats_display()
+
+        logger.info(f"Gestione Sostituzioni v{Configuration.APP_VERSION} avviata con successo in PySide6")
+
+    def setup_icons(self):
+        png_path = Configuration.resource_path("alberghiero.png")
+        ico_path = Configuration.resource_path("alberghiero.ico")
+        self.logo_path = png_path if os.path.exists(png_path) else None
+        if self.logo_path:
+            self.setWindowIcon(QIcon(self.logo_path))
+        elif os.path.exists(ico_path):
+            self.setWindowIcon(QIcon(ico_path))
+
+    def setup_menu_bar(self):
+        menubar = self.menuBar()
+
+        # File
+        file_menu = menubar.addMenu("&File")
+        act_calc = file_menu.addAction("▶ Calcola Sostituzioni")
+        act_calc.setShortcut(QKeySequence("Ctrl+Return"))
+        act_calc.triggered.connect(self.run_calculation)
+
+        act_conf = file_menu.addAction("✔ Conferma Prospetto Odierno")
+        act_conf.setShortcut(QKeySequence("Ctrl+S"))
+        act_conf.triggered.connect(self.confirm_current_plan)
+
+        file_menu.addSeparator()
+        act_exp_db = file_menu.addAction("Salva Backup Database...")
+        act_exp_db.triggered.connect(self.export_db_file)
+        act_imp_db = file_menu.addAction("Importa Database...")
+        act_imp_db.triggered.connect(self.import_db_file)
+        file_menu.addSeparator()
+        act_reset = file_menu.addAction("⚠️ Resetta Tutti i Dati...")
+        act_reset.triggered.connect(self.reset_all_data)
+        act_exit = file_menu.addAction("Esci")
+        act_exit.setShortcut(QKeySequence("Ctrl+Q"))
+        act_exit.triggered.connect(self.close)
+
+        # Esportazione
+        exp_menu = menubar.addMenu("&Esporta")
+        act_print = exp_menu.addAction("🖨 Anteprima Stampa / PDF...")
+        act_print.setShortcut(QKeySequence("Ctrl+P"))
+        act_print.triggered.connect(self.print_preview)
+        if HAS_DOCX:
+            act_word = exp_menu.addAction("📄 Esporta Documento Word (.docx)...")
+            act_word.triggered.connect(self.export_word)
+        if HAS_OPENPYXL:
+            act_xl = exp_menu.addAction("📊 Esporta Foglio Excel (.xlsx)...")
+            act_xl.triggered.connect(self.export_excel)
+
+        # Aiuto
+        help_menu = menubar.addMenu("&Aiuto")
+        act_guide = help_menu.addAction("📖 Guida Rapida a Schermo")
+        act_guide.setShortcut(QKeySequence("F1"))
+        act_guide.triggered.connect(self.show_guide)
+        act_html_man = help_menu.addAction("🌐 Apri Manuale Completo nel Browser")
+        act_html_man.triggered.connect(self.open_manual_html)
+        help_menu.addSeparator()
+        act_about = help_menu.addAction("Informazioni su Gestione Sostituzioni...")
+        act_about.triggered.connect(self.show_about)
+
+    def setup_main_layout(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        root_layout = QHBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # ── 1. SIDEBAR SINISTRA ──────────────────────────────────────────────
+        sidebar = QFrame()
+        sidebar.setObjectName("SidebarFrame")
+        sidebar.setFixedWidth(230)
+        s_layout = QVBoxLayout(sidebar)
+        s_layout.setContentsMargins(14, 18, 14, 16)
+        s_layout.setSpacing(8)
+
+        # Logo / Titolo
+        lbl_app = QLabel("GESTIONE\nSOSTITUZIONI")
+        lbl_app.setObjectName("SidebarTitle")
+        s_layout.addWidget(lbl_app)
+
+        lbl_sub = QLabel(f"Versione {Configuration.APP_VERSION}")
+        lbl_sub.setObjectName("SidebarSubtitle")
+        s_layout.addWidget(lbl_sub)
+
+        s_layout.addSpacing(16)
+
+        # Bottoni di navigazione
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+
+        self.btn_nav_today = self._create_nav_btn("📅  Oggi (Sostituzioni)", 0)
+        self.btn_nav_data = self._create_nav_btn("🗂  Orari e Dati (6)", 1)
+        self.btn_nav_history = self._create_nav_btn("🕘  Storico Prospetti", 2)
+        self.btn_nav_stats = self._create_nav_btn("📊  Statistiche Assenze", 3)
+
+        s_layout.addWidget(self.btn_nav_today)
+        s_layout.addWidget(self.btn_nav_data)
+        s_layout.addWidget(self.btn_nav_history)
+        s_layout.addWidget(self.btn_nav_stats)
+
+        s_layout.addStretch()
+
+        # Link rapidi in basso
+        btn_man = QPushButton("📖 Guida Rapida")
+        btn_man.setProperty("class", "NavButton")
+        btn_man.setStyleSheet("color: #CBD5E1; text-align: left;")
+        btn_man.setCursor(Qt.PointingHandCursor)
+        btn_man.clicked.connect(self.show_guide)
+        s_layout.addWidget(btn_man)
+
+        lbl_copy = QLabel(f"© {Configuration.APP_AUTHOR}\n{Configuration.APP_DATE}")
+        lbl_copy.setStyleSheet("color: #64748B; font-size: 11px; margin-top: 6px;")
+        s_layout.addWidget(lbl_copy)
+
+        root_layout.addWidget(sidebar)
+
+        # ── 2. STACKED WIDGET CENTRALE ───────────────────────────────────────
+        self.stacked = QStackedWidget()
+        self.page_today = self._create_page_today()
+        self.page_data = self._create_page_data()
+        self.page_history = self._create_page_history()
+        self.page_stats = self._create_page_stats()
+
+        self.stacked.addWidget(self.page_today)
+        self.stacked.addWidget(self.page_data)
+        self.stacked.addWidget(self.page_history)
+        self.stacked.addWidget(self.page_stats)
+
+        self.btn_nav_today.setChecked(True)
+        root_layout.addWidget(self.stacked, 1)
+
+    def _create_nav_btn(self, text: str, page_index: int) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setCheckable(True)
+        btn.setProperty("class", "NavButton")
+        btn.setCursor(Qt.PointingHandCursor)
+        self.nav_group.addButton(btn)
+        btn.clicked.connect(lambda: self._switch_page(page_index))
+        return btn
+
+    def _switch_page(self, index: int):
+        self.stacked.setCurrentIndex(index)
+        if index == 2:
+            self.refresh_history_table()
+        elif index == 3:
+            self.update_stats_display()
+
+    # ── PAGINA 1: OGGI (CALCOLO SOSTITUZIONI) ───────────────────────────────
+
+    def _create_page_today(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(10)
+
+        # Barra superiore: Data + Giorno + Calcola + Esporta
+        top_bar = QFrame()
+        top_bar.setObjectName("TopHeaderBar")
+        top_bar.setProperty("class", "CardFrame")
+        tb_layout = QHBoxLayout(top_bar)
+        tb_layout.setContentsMargins(12, 8, 12, 8)
+        tb_layout.setSpacing(10)
+
+        tb_layout.addWidget(QLabel("<b>DATA:</b>"))
+        self.date_picker = QDateEdit()
+        self.date_picker.setCalendarPopup(True)
+        self.date_picker.setDate(QDate.currentDate())
+        self.date_picker.setDisplayFormat("dd/MM/yyyy")
+        self.date_picker.dateChanged.connect(self._on_date_changed)
+        tb_layout.addWidget(self.date_picker)
+
+        tb_layout.addWidget(QLabel("<b>GIORNO:</b>"))
+        self.combo_day = QComboBox()
+        self.combo_day.addItems(Configuration.DAYS[1:])
+        self.combo_day.setCurrentIndex(min(max(0, QDate.currentDate().dayOfWeek() - 1), 5))
+        self.combo_day.setFixedWidth(130)
+        tb_layout.addWidget(self.combo_day)
+
+        tb_layout.addSpacing(15)
+
+        tb_layout.addWidget(QLabel("<b>FILTRO DOCENTE:</b>"))
+        self.entry_teacher = QLineEdit()
+        self.entry_teacher.setPlaceholderText("Es: Rossi, Bianchi (vuoto = tutti gli assenti)")
+        self.entry_teacher.setMinimumWidth(220)
+        tb_layout.addWidget(self.entry_teacher, 1)
+
+        btn_calc = QPushButton("▶  PROCEDI (Calcola)")
+        btn_calc.setObjectName("PrimaryGreenBtn")
+        btn_calc.setCursor(Qt.PointingHandCursor)
+        btn_calc.clicked.connect(self.run_calculation)
+        tb_layout.addWidget(btn_calc)
+
+        btn_clear = QPushButton("Svuota Tabella")
+        btn_clear.setObjectName("DangerBtn")
+        btn_clear.setCursor(Qt.PointingHandCursor)
+        btn_clear.clicked.connect(self.clear_table)
+        tb_layout.addWidget(btn_clear)
+
+        layout.addWidget(top_bar)
+
+        # Tre Riquadri Immissione Giornaliera (Assenti, Permessi Brevi, Classi Assenti)
+        inputs_frame = QHBoxLayout()
+        inputs_frame.setSpacing(10)
+
+        # 1. Docenti Assenti
+        box_abs, self.txt_absent, self.cb_absent = self._create_input_box(
+            "DOCENTI ASSENTI", "#DC2626", mode="teacher"
+        )
+        inputs_frame.addWidget(box_abs, 1)
+
+        # 2. Permessi Brevi
+        box_short, self.txt_short_leave, self.cb_short = self._create_input_box(
+            "PERMESSI BREVI", "#0D9488", mode="short_leave", hint="Formato: ROSSI 1 2"
+        )
+        inputs_frame.addWidget(box_short, 1)
+
+        # 3. Classi Assenti
+        box_cls, self.txt_classes_absent, self.cb_classes = self._create_input_box(
+            "CLASSI ASSENTI (Gite/Stage)", "#D97706", mode="class"
+        )
+        inputs_frame.addWidget(box_cls, 1)
+
+        layout.addLayout(inputs_frame)
+
+        # Barra di stato contatori + ricerca veloce nella tabella
+        mid_bar = QHBoxLayout()
+        mid_bar.setSpacing(8)
+
+        self.lbl_count_total = QLabel("0 ore scoperte")
+        self.lbl_count_total.setProperty("class", "PillCounter")
+        self.lbl_count_covered = QLabel("0 coperte")
+        self.lbl_count_covered.setProperty("class", "PillCounter")
+        self.lbl_count_covered.setStyleSheet("background-color: #DCFCE7; color: #166534; font-weight: 700;")
+        self.lbl_count_pay = QLabel("0 pagamento")
+        self.lbl_count_pay.setProperty("class", "PillCounter")
+        self.lbl_count_pay.setStyleSheet("background-color: #FEF9C3; color: #854D0E; font-weight: 700;")
+        self.lbl_count_uncovered = QLabel("0 scoperte")
+        self.lbl_count_uncovered.setProperty("class", "PillCounter")
+        self.lbl_count_uncovered.setStyleSheet("background-color: #FEE2E2; color: #991B1B; font-weight: 700;")
+
+        mid_bar.addWidget(QLabel("<b>Riepilogo Assegnazioni:</b>"))
+        mid_bar.addWidget(self.lbl_count_total)
+        mid_bar.addWidget(self.lbl_count_covered)
+        mid_bar.addWidget(self.lbl_count_pay)
+        mid_bar.addWidget(self.lbl_count_uncovered)
+        mid_bar.addStretch()
+
+        mid_bar.addWidget(QLabel("🔍 Cerca:"))
+        self.filter_table_edit = QLineEdit()
+        self.filter_table_edit.setPlaceholderText("Filtra classe o docente...")
+        self.filter_table_edit.setFixedWidth(200)
+        self.filter_table_edit.textChanged.connect(self._filter_table_rows)
+        mid_bar.addWidget(self.filter_table_edit)
+
+        layout.addLayout(mid_bar)
+
+        # Splitter orizzontale: Tabella Risultati (sinistra) + Pannello Alternative (destra)
+        splitter = QSplitter(Qt.Horizontal)
+
+        # Tabella Risultati
+        self.tree = QTableWidget(0, 4)
+        self.tree.setHorizontalHeaderLabels(["CLASSE", "ORA", "SITUAZIONE", "SOSTITUZIONE ASSEGNATA"])
+        self.tree.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.tree.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tree.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
+        self.tree.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.tree.horizontalHeader().setSortIndicatorShown(True)
+        self.tree.horizontalHeader().setSectionsClickable(True)
+        self.tree.setColumnWidth(2, 320)
+        self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tree.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed | QAbstractItemView.SelectedClicked)
+        self.tree.setSortingEnabled(True)
+        self.tree.verticalHeader().setDefaultSectionSize(48)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_table_context_menu)
+        self.tree.itemSelectionChanged.connect(self._on_table_selection_changed)
+        self.tree.itemChanged.connect(self._on_table_item_changed)
+        splitter.addWidget(self.tree)
+
+        # Pannello laterale destro: Dettaglio ora e Alternative
+        self.side_panel = self._create_side_alternatives_panel()
+        splitter.addWidget(self.side_panel)
+        splitter.setStretchFactor(0, 4)
+        splitter.setStretchFactor(1, 1)
+
+        layout.addWidget(splitter, 1)
+
+        # Barra inferiore: Conferma prospetto + Azioni di Esportazione
+        bottom_bar = QHBoxLayout()
+        bottom_bar.setSpacing(10)
+
+        btn_confirm_plan = QPushButton("✔  Conferma Prospetto Odierno")
+        btn_confirm_plan.setObjectName("PrimaryGreenBtn")
+        btn_confirm_plan.setToolTip("Salva il prospetto nello storico e aggiorna i contatori di equità")
+        btn_confirm_plan.clicked.connect(self.confirm_current_plan)
+        bottom_bar.addWidget(btn_confirm_plan)
+
+        bottom_bar.addSpacing(15)
+
+        btn_preview = QPushButton("🖨 Anteprima Stampa (PDF)")
+        btn_preview.setObjectName("PrimaryBlueBtn")
+        btn_preview.clicked.connect(self.print_preview)
+        bottom_bar.addWidget(btn_preview)
+
+        if HAS_DOCX:
+            btn_word = QPushButton("📄 Esporta Word (.docx)")
+            btn_word.setObjectName("SecondaryBtn")
+            btn_word.clicked.connect(self.export_word)
+            bottom_bar.addWidget(btn_word)
+
+        if HAS_OPENPYXL:
+            btn_excel = QPushButton("📊 Esporta Excel (.xlsx)")
+            btn_excel.setObjectName("SecondaryBtn")
+            btn_excel.clicked.connect(self.export_excel)
+            bottom_bar.addWidget(btn_excel)
+
+        bottom_bar.addStretch()
+
+        btn_save_db = QPushButton("💾 Salva Backup DB")
+        btn_save_db.setObjectName("SecondaryBtn")
+        btn_save_db.clicked.connect(self.export_db_file)
+        bottom_bar.addWidget(btn_save_db)
+
+        layout.addLayout(bottom_bar)
+        return page
+
+    def _create_input_box(self, title: str, color_hex: str, mode: str = "teacher", hint: str = "") -> Tuple[QFrame, QTextEdit, QComboBox]:
+        box = QFrame()
+        box.setProperty("class", "CardFrame")
+        box.setStyleSheet(f"""
+            QFrame {{
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-top: 4px solid {color_hex};
+                border-radius: 8px;
+            }}
+        """)
+        l = QVBoxLayout(box)
+        l.setContentsMargins(10, 8, 10, 8)
+        l.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        lbl_t = QLabel(title)
+        lbl_t.setStyleSheet(f"font-weight: 800; font-size: 12px; color: {color_hex};")
+        hdr.addWidget(lbl_t)
+        hdr.addStretch()
+
+        if mode in ("teacher", "short_leave"):
+            btn_apply = QPushButton("⚡ Applica a Filtro")
+            btn_apply.setObjectName("SecondaryBtn")
+            btn_apply.setStyleSheet("padding: 2px 8px; font-size: 11px;")
+            btn_apply.setToolTip("Invia i docenti selezionati alla casella 'Docenti da Sostituire'")
+            if mode == "teacher":
+                btn_apply.clicked.connect(self._apply_absent_to_filter)
+            else:
+                btn_apply.clicked.connect(self._apply_short_to_filter)
+            hdr.addWidget(btn_apply)
+
+        l.addLayout(hdr)
+
+        txt = QTextEdit()
+        txt.setFont(QFont("Monospace", 12))
+        txt.setStyleSheet("background-color: #F8FAFC; border: 1px solid #E2E8F0; font-weight: bold;")
+        l.addWidget(txt, 1)
+
+        # Barra di aggiunta rapida
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(4)
+
+        cb = QComboBox()
+        cb.setEditable(True)
+        cb.setInsertPolicy(QComboBox.NoInsert)
+        quick_row.addWidget(cb, 1)
+
+        if mode == "short_leave":
+            # Selettore ore Da - A
+            lbl_da = QLabel("Ore:")
+            lbl_da.setStyleSheet("font-size: 11px; font-weight: 600;")
+            quick_row.addWidget(lbl_da)
+            cb_from = QComboBox()
+            cb_from.addItems([f"{h}ª" for h in range(1, 9)])
+            cb_from.setFixedWidth(56)
+            quick_row.addWidget(cb_from)
+
+            cb_to = QComboBox()
+            cb_to.addItems([f"{h}ª" for h in range(1, 9)])
+            cb_to.setFixedWidth(56)
+            quick_row.addWidget(cb_to)
+
+            btn_add = QPushButton("➕ Aggiungi")
+            btn_add.setObjectName("SecondaryBtn")
+            btn_add.clicked.connect(lambda: self._add_quick_short_leave(txt, cb, cb_from, cb_to))
+            quick_row.addWidget(btn_add)
+        else:
+            btn_add = QPushButton("➕ Aggiungi")
+            btn_add.setObjectName("SecondaryBtn")
+            if mode == "teacher":
+                btn_add.clicked.connect(lambda: self._add_quick_teacher(txt, cb))
+            else:
+                btn_add.clicked.connect(lambda: self._add_quick_class(txt, cb))
+            quick_row.addWidget(btn_add)
+
+        l.addLayout(quick_row)
+
+        if hint:
+            lbl_h = QLabel(hint)
+            lbl_h.setStyleSheet("color: #64748B; font-size: 10.5px;")
+            l.addWidget(lbl_h)
+
+        return box, txt, cb
+
+    def _create_side_alternatives_panel(self) -> QFrame:
+        """Pannello laterale destro per mostrare le alternative di copertura per la riga selezionata."""
+        panel = QFrame()
+        panel.setProperty("class", "CardFrame")
+        panel.setMinimumWidth(320)
+        panel.setMaximumWidth(460)
+        p_layout = QVBoxLayout(panel)
+        p_layout.setContentsMargins(12, 12, 12, 12)
+        p_layout.setSpacing(8)
+
+        p_layout.addWidget(QLabel("<b>ALTERNATIVE PER L'ORA</b>"))
+        self.lbl_side_info = QLabel("Seleziona una riga nella tabella per visualizzare tutti i sostituti disponibili.")
+        self.lbl_side_info.setStyleSheet("color: #64748B; font-size: 12px;")
+        self.lbl_side_info.setWordWrap(True)
+        p_layout.addWidget(self.lbl_side_info)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("border: none; background: transparent;")
+        self.side_alternatives_container = QWidget()
+        self.side_alt_layout = QVBoxLayout(self.side_alternatives_container)
+        self.side_alt_layout.setContentsMargins(0, 0, 0, 0)
+        self.side_alt_layout.setSpacing(6)
+        scroll.setWidget(self.side_alternatives_container)
+        p_layout.addWidget(scroll, 1)
+
+        # Azioni rapide di assegnazione
+        p_layout.addSpacing(6)
+        btn_mark_cov = QPushButton("✅ Segna come Coperta Manualmente")
+        btn_mark_cov.setObjectName("SecondaryBtn")
+        btn_mark_cov.clicked.connect(self.mark_selected_as_covered)
+        p_layout.addWidget(btn_mark_cov)
+
+        btn_mark_uncovered = QPushButton("⛔ Segna come Classe Scoperta")
+        btn_mark_uncovered.setObjectName("DangerBtn")
+        btn_mark_uncovered.clicked.connect(self.mark_selected_as_uncovered)
+        p_layout.addWidget(btn_mark_uncovered)
+
+        return panel
+
+    # ── PAGINA 2: ORARI E DATI (6 RIQUADRI) ──────────────────────────────────
+
+    def _create_page_data(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("<h1>🗂 Orari e Archivi Scolastici (I 6 Riquadri)</h1>"))
+        hdr.addStretch()
+
+        btn_imp = QPushButton("📥 Importa Backup DB...")
+        btn_imp.setObjectName("SecondaryBtn")
+        btn_imp.clicked.connect(self.import_db_file)
+        hdr.addWidget(btn_imp)
+
+        btn_exp = QPushButton("💾 Salva Backup DB...")
+        btn_exp.setObjectName("PrimaryBlueBtn")
+        btn_exp.clicked.connect(self.export_db_file)
+        hdr.addWidget(btn_exp)
+
+        layout.addLayout(hdr)
+
+        desc = QLabel(
+            "Carica qui i file orari della scuola (formato Excel .xlsx/.xls o CSV). "
+            "I dati vengono salvati automaticamente nel database e rimangono persistenti tra le sessioni."
+        )
+        desc.setStyleSheet("color: #64748B; font-size: 13px;")
+        layout.addWidget(desc)
+
+        grid = QGridLayout()
+        grid.setSpacing(12)
+
+        boxes_cfg = [
+            ("main", "1. ORARIO CLASSI / GENERALE", "#00695C", 0, 0,
+             lambda p: self.dm.parse_main(p)),
+            ("pers", "2. ORARIO PERSONALE DOCENTI", "#0277BD", 0, 1,
+             lambda p: self.dm.parse_pers(p, 'pers')),
+            ("alt", "3. MATERIA ALTERNATIVA", "#6A1B9A", 0, 2,
+             lambda p: self.dm.parse_alt(p)),
+            ("pot", "4. POTENZIAMENTO", "#EF6C00", 1, 0,
+             lambda p: self.dm.parse_generic(p, 'pot')),
+            ("pay", "5. A PAGAMENTO (Ore Eccedenti)", "#2E7D32", 1, 1,
+             lambda p: self.dm.parse_generic(p, 'pay')),
+            ("sos", "6. DOCENTI DI SOSTEGNO", "#D35400", 1, 2,
+             lambda p: self.dm.parse_sos(p)),
+        ]
+
+        for key, title, col, r, c, loader in boxes_cfg:
+            box = DropFileBox(
+                key=key, title=title, accent_color=col, parent=self,
+                on_load=lambda k, p, ld=loader: self._on_file_loaded(k, p, ld),
+                on_preview=self._show_editor,
+                on_clear=self._clear_category
+            )
+            self.file_boxes[key] = box
+            grid.addWidget(box, r, c)
+
+        layout.addLayout(grid)
+        layout.addStretch()
+        return page
+
+    # ── PAGINA 3: STORICO PROSPETTI ──────────────────────────────────────────
+
+    def _create_page_history(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("<h1>🕘 Archivio Storico Prospetti Confermati</h1>"))
+        hdr.addStretch()
+
+        btn_refresh = QPushButton("Aggiorna Elenco")
+        btn_refresh.setObjectName("SecondaryBtn")
+        btn_refresh.clicked.connect(self.refresh_history_table)
+        hdr.addWidget(btn_refresh)
+        layout.addLayout(hdr)
+
+        lbl_desc = QLabel("Consulta, ristampa o ricarica i prospetti delle supplenze precedentemente confermati.")
+        lbl_desc.setStyleSheet("color: #64748B; font-size: 13px;")
+        layout.addWidget(lbl_desc)
+
+        self.table_history = QTableWidget(0, 6)
+        self.table_history.setHorizontalHeaderLabels([
+            "DATA PROSPETTO", "GIORNO", "DOCENTI ASSENTI", "SOSTITUZIONI", "CONFERMATO IL", "AZIONI"
+        ])
+        self.table_history.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table_history.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_history.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table_history.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table_history.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.table_history.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        self.table_history.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table_history.verticalHeader().setDefaultSectionSize(40)
+        layout.addWidget(self.table_history, 1)
+
+        return page
+
+    # ── PAGINA 4: STATISTICHE ASSENZE ────────────────────────────────────────
+
+    def _create_page_stats(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("<h1>📊 Statistiche e Rendicontazione Assenze</h1>"))
+        hdr.addStretch()
+
+        btn_print_st = QPushButton("🖨 Stampa Report Statistiche")
+        btn_print_st.setObjectName("PrimaryBlueBtn")
+        btn_print_st.clicked.connect(self.print_stats)
+        hdr.addWidget(btn_print_st)
+
+        btn_reset_st = QPushButton("Azzera Statistiche...")
+        btn_reset_st.setObjectName("DangerBtn")
+        btn_reset_st.clicked.connect(self.reset_stats)
+        hdr.addWidget(btn_reset_st)
+
+        layout.addLayout(hdr)
+
+        # KPI Cards
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(12)
+
+        self.card_kpi_w, self.lbl_kpi_w = self._create_kpi_card("Settimanale", "0.0%", "#0284C7")
+        self.card_kpi_m, self.lbl_kpi_m = self._create_kpi_card("Mensile", "0.0%", "#0D9488")
+        self.card_kpi_t, self.lbl_kpi_t = self._create_kpi_card("Totale Anno", "0.0%", "#16A34A")
+        self.card_kpi_d, self.lbl_kpi_d = self._create_kpi_card("Monte Ore Totale", "0", "#6366F1")
+
+        kpi_row.addWidget(self.card_kpi_w)
+        kpi_row.addWidget(self.card_kpi_m)
+        kpi_row.addWidget(self.card_kpi_t)
+        kpi_row.addWidget(self.card_kpi_d)
+        layout.addLayout(kpi_row)
+
+        # Parametro organico totale
+        org_bar = QHBoxLayout()
+        org_bar.addWidget(QLabel("<b>Totale Organico Docenti della Scuola:</b>"))
+        self.entry_total_teachers = QLineEdit(str(self.dm.total_teachers))
+        self.entry_total_teachers.setFixedWidth(80)
+        self.entry_total_teachers.textChanged.connect(self._on_total_teachers_changed)
+        org_bar.addWidget(self.entry_total_teachers)
+        org_bar.addStretch()
+        layout.addLayout(org_bar)
+
+        # Tabella docenti per ore di assenza
+        layout.addWidget(QLabel("<b>Dettaglio Ore di Assenza per Docente (Totale Periodo):</b>"))
+        self.table_stats_details = QTableWidget(0, 2)
+        self.table_stats_details.setHorizontalHeaderLabels(["DOCENTE (Nominativo / Sigla)", "ORE TOTALI ASSENZA"])
+        self.table_stats_details.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table_stats_details.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_stats_details.verticalHeader().setDefaultSectionSize(32)
+        layout.addWidget(self.table_stats_details, 1)
+
+        return page
+
+    def _create_kpi_card(self, title: str, initial_val: str, accent_color: str) -> Tuple[QFrame, QLabel]:
+        card = QFrame()
+        card.setProperty("class", "CardFrame")
+        card.setStyleSheet(f"""
+            QFrame {{
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-top: 4px solid {accent_color};
+                border-radius: 8px;
+                padding: 12px;
+            }}
+        """)
+        l = QVBoxLayout(card)
+        l.setContentsMargins(10, 8, 10, 8)
+        lbl_t = QLabel(title)
+        lbl_t.setStyleSheet("color: #64748B; font-size: 12px; font-weight: 700; text-transform: uppercase;")
+        l.addWidget(lbl_t)
+        lbl_v = QLabel(initial_val)
+        lbl_v.setStyleSheet(f"font-size: 26px; font-weight: 800; color: {accent_color};")
+        l.addWidget(lbl_v)
+        return card, lbl_v
+
+    # ── LOGICA DI BUSINESS & GESTIONE DATI ────────────────────────────────────
+
+    def _on_date_changed(self, qdate: QDate):
+        """Aggiorna automaticamente il giorno della settimana quando si seleziona una data."""
+        # Qt dayOfWeek: 1=Lun ... 6=Sab, 7=Dom
+        dow = qdate.dayOfWeek()
+        if 1 <= dow <= 6:
+            self.combo_day.setCurrentIndex(dow - 1)
+
+    def _on_total_teachers_changed(self, text: str):
+        try:
+            val = int(text.strip())
+            self.dm.total_teachers = val
+            self.db.save_state(self.dm)
+        except Exception:
+            pass
+
+    def _sync_historical_engine_usage(self):
+        """Sincronizza l'engine con lo storico dei piani confermati."""
+        try:
+            pot_cnt, pay_cnt = self.db.get_historical_substitute_usage()
+            self.engine.set_historical_usage(pot_cnt, pay_cnt)
+        except Exception as e:
+            logger.debug(f"Errore sincronizzazione storico engine: {e}")
+
+    def _on_file_loaded(self, key: str, path: str, loader_func):
+        try:
+            n = loader_func(path)
+            self.loaded_paths[key] = path
+            self.db.save_state(self.dm)
+            self.refresh_all_data_views()
+            QMessageBox.information(
+                self, "Caricamento Completato",
+                f"File caricato con successo:\n{os.path.basename(path)}\n({n} elementi acquisiti)"
+            )
+        except Exception as e:
+            logger.error(f"Errore caricamento file [{key}]: {e}", exc_info=True)
+            QMessageBox.critical(self, "Errore Caricamento", f"Impossibile leggere il file:\n{e}")
+
+    def _show_editor(self, key: str, title: str):
+        content = self.dm.preview_data.get(key, "")
+
+        def save_cb(new_content: str):
+            if key == 'main':
+                self.dm.parse_main(new_content, is_path=False)
+            elif key == 'pers':
+                self.dm.parse_pers(new_content, key='pers', is_path=False)
+            elif key == 'sos':
+                self.dm.parse_sos(new_content, is_path=False)
+            elif key == 'alt':
+                self.dm.parse_alt(new_content, is_path=False)
+            elif key in ('pot', 'pay'):
+                self.dm.parse_generic(new_content, key=key, is_path=False)
+
+            self.db.save_state(self.dm)
+            self.refresh_all_data_views()
+            QMessageBox.information(self, "Salvataggio", f"Modifiche a '{title}' salvate con successo.")
+
+        dlg = QtEditorDialog(self, title, content, save_cb)
+        dlg.exec()
+
+    def _clear_category(self, key: str, title: str):
+        ans = QMessageBox.question(
+            self, "Conferma Cancellazione",
+            f"Sei sicuro di voler eliminare tutti i dati di '{title}'?",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if ans == QMessageBox.Yes:
+            self.dm.clear_category(key)
+            self.db.clear_category(key)
+            self.loaded_paths[key] = ""
+            self.refresh_all_data_views()
+
+    def refresh_all_data_views(self):
+        """Aggiorna le etichette dei riquadri e i suggerimenti per i campi di inserimento."""
+        # 1. Main
+        cnt_main = len(self.dm.db_main)
+        if 'main' in self.file_boxes:
+            self.file_boxes['main'].set_loaded_info(
+                f"{cnt_main} classi", cnt_main > 0, self.loaded_paths.get('main', '')
+            )
+
+        # 2. Pers
+        pers_active = sum(1 for v in self.dm.db_pers.values() if isinstance(v, dict) and any(k != '_name' for k in v))
+        if 'pers' in self.file_boxes:
+            self.file_boxes['pers'].set_loaded_info(
+                f"{pers_active} docenti", pers_active > 0, self.loaded_paths.get('pers', '')
+            )
+
+        # 3. Sostegno
+        sos_active = sum(1 for v in self.dm.db_sos.values() if isinstance(v, dict) and any(k != '_name' for k in v))
+        if 'sos' in self.file_boxes:
+            self.file_boxes['sos'].set_loaded_info(
+                f"{sos_active} docenti", sos_active > 0, self.loaded_paths.get('sos', '')
+            )
+
+        # 4, 5, 6
+        has_alt = any(self.dm.db_alt[d] for d in self.dm.db_alt)
+        if 'alt' in self.file_boxes:
+            self.file_boxes['alt'].set_loaded_info("Orario attivo", has_alt, self.loaded_paths.get('alt', ''))
+
+        has_pot = any(self.dm.db_pot[d] for d in self.dm.db_pot)
+        if 'pot' in self.file_boxes:
+            self.file_boxes['pot'].set_loaded_info("Disponibilità attive", has_pot, self.loaded_paths.get('pot', ''))
+
+        has_pay = any(self.dm.db_pay[d] for d in self.dm.db_pay)
+        if 'pay' in self.file_boxes:
+            self.file_boxes['pay'].set_loaded_info("Disponibilità attive", has_pay, self.loaded_paths.get('pay', ''))
+
+        # Aggiorna liste di autocompletamento nei selettori
+        self._update_dropdown_items()
+
+    def _get_selectable_teachers(self) -> Tuple[List[str], Dict[str, str]]:
+        """Restituisce lista visualizzabile e mappatura per abbreviazioni."""
+        items = []
+        abbr_map = {}
+        # Da Personale
+        for slug, d in self.dm.db_pers.items():
+            name = d.get('_name', slug).strip()
+            if not name:
+                continue
+            disp = f"{name} (Curricolare)"
+            items.append((disp, name))
+
+        # Da Sostegno
+        for slug, d in self.dm.db_sos.items():
+            name = d.get('_name', slug).strip()
+            if not name or name in ('ASSENTE', '(provvisorio)'):
+                continue
+            disp = f"{name} (Sostegno)"
+            items.append((disp, name))
+
+        items.sort(key=lambda x: x[1])
+        display_list = []
+        for disp, val in items:
+            if disp not in abbr_map:
+                abbr_map[disp] = val
+                display_list.append(disp)
+        return display_list, abbr_map
+
+    def _update_dropdown_items(self):
+        t_list, self.teacher_abbr_map = self._get_selectable_teachers()
+        classes = sorted(list(self.dm.db_main.keys()))
+
+        self.cb_absent.clear()
+        self.cb_absent.addItems([""] + t_list)
+
+        self.cb_short.clear()
+        self.cb_short.addItems([""] + t_list)
+
+        self.cb_classes.clear()
+        self.cb_classes.addItems([""] + classes)
+
+        # Completers per digitazione rapida
+        comp_t = QCompleter(t_list, self)
+        comp_t.setCaseSensitivity(Qt.CaseInsensitive)
+        self.cb_absent.setCompleter(comp_t)
+        self.cb_short.setCompleter(comp_t)
+
+        comp_c = QCompleter(classes, self)
+        comp_c.setCaseSensitivity(Qt.CaseInsensitive)
+        self.cb_classes.setCompleter(comp_c)
+
+    # ── AGGIUNTE RAPIDE ──────────────────────────────────────────────────────
+
+    def _add_quick_teacher(self, txt: QTextEdit, cb: QComboBox):
+        sel = cb.currentText().strip()
+        if not sel:
+            return
+        val = self.teacher_abbr_map.get(sel, sel.split('(')[0].strip())
+        curr = txt.toPlainText().strip()
+        lines = [x.strip() for x in curr.splitlines() if x.strip()]
+        if val not in lines:
+            lines.append(val)
+            txt.setPlainText("\n".join(lines) + "\n")
+        cb.setCurrentIndex(0)
+
+    def _add_quick_short_leave(self, txt: QTextEdit, cb: QComboBox, cb_from: QComboBox, cb_to: QComboBox):
+        sel = cb.currentText().strip()
+        if not sel:
+            return
+        val = self.teacher_abbr_map.get(sel, sel.split('(')[0].strip())
+        h_start = int(cb_from.currentText().replace("ª", ""))
+        h_end = int(cb_to.currentText().replace("ª", ""))
+        if h_start > h_end:
+            h_start, h_end = h_end, h_start
+        hours_str = " ".join(str(h) for h in range(h_start, h_end + 1))
+        entry = f"{val} {hours_str}"
+        curr = txt.toPlainText().strip()
+        lines = [x.strip() for x in curr.splitlines() if x.strip()]
+        lines.append(entry)
+        txt.setPlainText("\n".join(lines) + "\n")
+        cb.setCurrentIndex(0)
+
+    def _add_quick_class(self, txt: QTextEdit, cb: QComboBox):
+        sel = cb.currentText().strip()
+        if not sel:
+            return
+        curr = txt.toPlainText().strip()
+        lines = [x.strip() for x in curr.splitlines() if x.strip()]
+        if sel not in lines:
+            lines.append(sel)
+            txt.setPlainText("\n".join(lines) + "\n")
+        cb.setCurrentIndex(0)
+
+    def _apply_absent_to_filter(self):
+        curr = self.txt_absent.toPlainText().strip()
+        teachers = [x.strip() for x in re.split(r'[\n,]+', curr) if len(x.strip()) > 1]
+        if not teachers:
+            return QMessageBox.warning(self, "Attenzione", "Nessun docente presente nell'elenco degli assenti.")
+        unique_t = [(t, t) for t in dict.fromkeys(teachers)]
+        dlg = TeacherSelectionDialog(self, "Seleziona Assenti da Inviare al Filtro", unique_t)
+        if dlg.exec():
+            selected = dlg.selected_teachers
+            if selected:
+                existing = [x.strip() for x in re.split(r'[,;]+', self.entry_teacher.text()) if x.strip()]
+                for s in selected:
+                    if s not in existing:
+                        existing.append(s)
+                self.entry_teacher.setText(", ".join(existing))
+
+    def _apply_short_to_filter(self):
+        curr = self.txt_short_leave.toPlainText().strip()
+        permessi = []
+        for line in curr.splitlines():
+            for entry in line.strip().split(','):
+                parts = entry.strip().split()
+                if len(parts) >= 2 and any(p.isdigit() for p in parts[1:]):
+                    t = parts[0].upper()
+                    hrs = [p for p in parts[1:] if p.isdigit()]
+                    permessi.append((t, f"{t} (ore: {' '.join(hrs)})"))
+        if not permessi:
+            return QMessageBox.warning(self, "Attenzione", "Nessun permesso breve valido inserito.")
+        dlg = TeacherSelectionDialog(self, "Seleziona Permessi da Inviare al Filtro", permessi)
+        if dlg.exec():
+            selected = dlg.selected_teachers
+            if selected:
+                existing = [x.strip() for x in re.split(r'[,;]+', self.entry_teacher.text()) if x.strip()]
+                for s in selected:
+                    if s not in existing:
+                        existing.append(s)
+                self.entry_teacher.setText(", ".join(existing))
+
+    # ── CALCOLO DELLE SOSTITUZIONI ───────────────────────────────────────────
+
+    def clear_table(self):
+        self.tree.setSortingEnabled(False)
+        self.tree.setRowCount(0)
+        self.tree.setSortingEnabled(True)
+        self.current_results = []
+        self._update_counter_badges(0, 0, 0, 0)
+        self._clear_side_alternatives_panel()
+
+    def run_calculation(self):
+        self.clear_table()
+        day = self.combo_day.currentText()
+        raw_input = self.entry_teacher.text().strip()
+
+        ui_targets_set = {to_slug(x) for x in re.split(r'[,;]+', raw_input) if len(x.strip()) > 1} if raw_input else set()
+        raw_bl = self.txt_absent.toPlainText().strip()
+        stats_targets_list = [to_slug(x) for x in re.split(r'[\n,]+', raw_bl) if len(x.strip()) > 1]
+        stats_targets_set = set(stats_targets_list)
+
+        processing_targets = list(ui_targets_set.union(stats_targets_set))
+        if not processing_targets:
+            return QMessageBox.critical(self, "Errore", "Inserisci almeno un docente (assente o da sostituire).")
+
+        blacklist = list(stats_targets_list)
+
+        short_leaves_map: Dict[str, List[int]] = {}
+        for line in self.txt_short_leave.toPlainText().splitlines():
+            for entry in line.strip().split(','):
+                parts = entry.strip().split()
+                if len(parts) >= 2:
+                    s_slug = to_slug(parts[0])
+                    hours = [int(p) for p in parts[1:] if p.isdigit()]
+                    if s_slug and hours:
+                        short_leaves_map.setdefault(s_slug, []).extend(hours)
+
+        for t in processing_targets:
+            if t not in short_leaves_map and t not in blacklist:
+                blacklist.append(t)
+
+        raw_cls = self.txt_classes_absent.toPlainText().strip()
+        absent_classes_slugs = [normalize_class(x) for x in re.split(r'[\n,]+', raw_cls) if len(x.strip()) > 1]
+
+        # Sincronizza utilizzo storico prima del calcolo
+        self._sync_historical_engine_usage()
+
+        results = self.engine.find_substitutions(
+            day, processing_targets, blacklist, short_leaves_map, absent_classes_slugs
+        )
+        results.sort(key=lambda x: (x[0], x[1]))
+        self.current_results = results
+
+        # Aggiornamento statistiche giornaliere con la data effettiva
+        target_date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        try:
+            tot = int(self.entry_total_teachers.text().strip()) if self.entry_total_teachers.text().strip() else self.dm.total_teachers
+            self.dm.total_teachers = tot
+            stats_valid_set = stats_targets_set.union(short_leaves_map.keys())
+            new_details = {}
+            for r in results:
+                if len(r) >= 6:
+                    for ts in str(r[5]).split(','):
+                        if ts and ts in stats_valid_set:
+                            new_details[ts] = new_details.get(ts, 0) + 1
+            if new_details:
+                self.db.accumulate_daily_stats(new_details, tot, target_date=target_date_str)
+                self.update_stats_display()
+        except Exception as e:
+            logger.error(f"Errore aggiornamento statistiche giornaliere: {e}")
+
+        # Popolamento Tabella UI
+        show_all = len(ui_targets_set) == 0
+        filtered_results = []
+        for r in results:
+            if len(r) >= 6:
+                t_slugs = str(r[5]).split(',')
+                if show_all or any(ts in ui_targets_set for ts in t_slugs):
+                    filtered_results.append(r)
+
+        self._populate_table(filtered_results)
+
+        if not filtered_results:
+            QMessageBox.information(self, "Esito", "Nessuna classe scoperta o sostituzione richiesta per i criteri indicati.")
+
+    def _populate_table(self, rows_to_display: List[Tuple[Any, ...]]):
+        self._populating_table = True
+        self.tree.setSortingEnabled(False)
+        try:
+            self.tree.setRowCount(0)
+            c_tot = len(rows_to_display)
+            c_cov, c_pay, c_unc = 0, 0, 0
+
+            for r_idx, r in enumerate(rows_to_display):
+                cls_name = str(r[0])
+                hour_int = int(r[1])
+                hour_str = f"{hour_int}ª"
+                sit_txt = str(r[2])
+                sub_txt = str(r[3])
+                tag = str(r[4])
+
+                if tag == 'scoperta':
+                    c_unc += 1
+                elif tag == 'pagamento':
+                    c_pay += 1
+                    c_cov += 1
+                else:
+                    c_cov += 1
+
+                self.tree.insertRow(r_idx)
+
+                # Chiave di ordinamento naturale per la classe (es. 1A -> (1, 'A'), 10A -> (10, 'A'))
+                m_cls = re.match(r'^(\d+)(.*)$', cls_name.strip())
+                cls_key = (int(m_cls.group(1)), m_cls.group(2).upper()) if m_cls else (999, cls_name.upper())
+
+                it0 = SortableTableWidgetItem(cls_name, sort_key=cls_key)
+                it0.setTextAlignment(Qt.AlignCenter)
+                it0.setFont(QFont("Segoe UI", 11, QFont.Bold))
+
+                # Ordinamento numerico reale per l'ora
+                it1 = SortableTableWidgetItem(hour_str, sort_key=hour_int)
+                it1.setTextAlignment(Qt.AlignCenter)
+                it1.setFont(QFont("Segoe UI", 11, QFont.Bold))
+
+                # Ordinamento per situazione / docente assente
+                it2 = SortableTableWidgetItem(sit_txt, sort_key=sit_txt.upper())
+                it2.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+
+                # Ordinamento per sostituzione / nota
+                it3 = SortableTableWidgetItem(sub_txt, sort_key=sub_txt.upper())
+                it3.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+                it3.setFont(QFont("Segoe UI", 11, QFont.Bold if tag in ('scoperta', 'pagamento') else QFont.Normal))
+
+                # Colore di sfondo riga
+                bg_hex = Configuration.COLORS.get(tag, "#FFFFFF")
+                brush = QBrush(QColor(bg_hex))
+                for it in (it0, it1, it2, it3):
+                    it.setBackground(brush)
+                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
+                    # Salva metadati nella riga per modifiche rapide
+                    it.setData(Qt.UserRole, (cls_name, hour_int, sit_txt, sub_txt, tag, r[5] if len(r) > 5 else ""))
+
+                self.tree.setItem(r_idx, 0, it0)
+                self.tree.setItem(r_idx, 1, it1)
+                self.tree.setItem(r_idx, 2, it2)
+                self.tree.setItem(r_idx, 3, it3)
+
+            self._update_counter_badges(c_tot, c_cov, c_pay, c_unc)
+        finally:
+            self.tree.setSortingEnabled(True)
+            self._populating_table = False
+
+    def _on_table_item_changed(self, item: QTableWidgetItem):
+        """Sincronizza in tempo reale modifiche manuali digitate nelle celle (situazione, note, uscite/entrate)."""
+        if getattr(self, '_populating_table', False) or getattr(self, '_updating_cell', False):
+            return
+
+        row = item.row()
+        if row < 0 or row >= self.tree.rowCount():
+            return
+
+        it0 = self.tree.item(row, 0)
+        it1 = self.tree.item(row, 1)
+        it2 = self.tree.item(row, 2)
+        it3 = self.tree.item(row, 3)
+        if not (it0 and it1 and it2 and it3):
+            return
+
+        c0 = it0.text().strip()
+        c1 = it1.text().strip()
+        c2 = it2.text().strip()
+        c3 = it3.text().strip()
+
+        # Determina tag e stato di copertura in base alla modifica digitata
+        c3_u = c3.upper()
+        if "SCOPERTA" in c3_u:
+            tag = "scoperta"
+        elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
+            tag = "coperta"
+        elif "DISP" in c3_u:
+            tag = "disp_class"
+        elif "SOSTEGNO" in c3_u:
+            tag = "sostegno"
+        elif "COMPRESENZA" in c3_u:
+            tag = "compresenza"
+        elif "POTENZIAMENTO" in c3_u:
+            tag = "potenziamento"
+        elif "PAGAMENTO" in c3_u:
+            tag = "pagamento"
+        elif c3:
+            tag = "coperta"
+        else:
+            tag = "scoperta"
+
+        self._updating_cell = True
+        try:
+            bg_hex = Configuration.COLORS.get(tag, "#FFFFFF")
+            brush = QBrush(QColor(bg_hex))
+            for c in range(4):
+                cell_item = self.tree.item(row, c)
+                if cell_item:
+                    cell_item.setBackground(brush)
+
+            it3.setFont(QFont("Segoe UI", 11, QFont.Bold if tag in ('scoperta', 'pagamento') else QFont.Normal))
+
+            m_h = re.search(r'\d+', c1)
+            h_int = int(m_h.group(0)) if m_h else 1
+            old_meta = it0.data(Qt.UserRole)
+            slug = old_meta[5] if (old_meta and len(old_meta) > 5) else ""
+            new_meta = (c0, h_int, c2, c3, tag, slug)
+            for c in range(4):
+                cell_item = self.tree.item(row, c)
+                if cell_item:
+                    cell_item.setData(Qt.UserRole, new_meta)
+
+            # Aggiorna la chiave di ordinamento per la cella modificata
+            if isinstance(item, SortableTableWidgetItem):
+                if item.column() == 0:
+                    m_cls = re.match(r'^(\d+)(.*)$', c0)
+                    item.sort_key = (int(m_cls.group(1)), m_cls.group(2).upper()) if m_cls else (999, c0.upper())
+                elif item.column() == 1:
+                    item.sort_key = h_int
+                elif item.column() == 2:
+                    item.sort_key = c2.upper()
+                elif item.column() == 3:
+                    item.sort_key = c3.upper()
+        finally:
+            self._updating_cell = False
+
+        self._recalculate_badges_from_table()
+        logger.info(f"Cella modificata manualmente riga {row}: col {item.column()} -> {item.text()} (tag: {tag})")
+
+    def _recalculate_badges_from_table(self):
+        """Ricalcola i badge contatori in base allo stato effettivo e visibile delle celle."""
+        c_tot = self.tree.rowCount()
+        c_cov, c_pay, c_unc = 0, 0, 0
+        for r in range(c_tot):
+            it3 = self.tree.item(r, 3)
+            sub_txt = it3.text().upper() if it3 else ""
+            if "SCOPERTA" in sub_txt:
+                c_unc += 1
+            elif "PAGAMENTO" in sub_txt:
+                c_pay += 1
+                c_cov += 1
+            else:
+                c_cov += 1
+        self._update_counter_badges(c_tot, c_cov, c_pay, c_unc)
+
+    def _update_counter_badges(self, total: int, covered: int, pay: int, uncovered: int):
+        self.lbl_count_total.setText(f"{total} ore scoperte")
+        self.lbl_count_covered.setText(f"{covered} coperte")
+        self.lbl_count_pay.setText(f"{pay} a pagamento")
+        self.lbl_count_uncovered.setText(f"{uncovered} scoperte")
+
+    def _filter_table_rows(self, query: str):
+        q = query.strip().upper()
+        for r in range(self.tree.rowCount()):
+            row_text = " ".join(
+                self.tree.item(r, c).text().upper() for c in range(self.tree.columnCount()) if self.tree.item(r, c)
+            )
+            self.tree.setRowHidden(r, bool(q and q not in row_text))
+
+    # ── PANNELLO LATERALE INTERATTIVO ALTERNATIVE ────────────────────────────
+
+    def _clear_side_alternatives_panel(self):
+        self.lbl_side_info.setText("Seleziona una riga nella tabella per visualizzare tutti i sostituti disponibili.")
+        while self.side_alt_layout.count():
+            item = self.side_alt_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+    def _on_table_selection_changed(self):
+        selected_rows = self.tree.selectionModel().selectedRows()
+        if not selected_rows:
+            self._clear_side_alternatives_panel()
+            return
+        row_idx = selected_rows[0].row()
+        item = self.tree.item(row_idx, 0)
+        if not item:
+            return
+        meta = item.data(Qt.UserRole)
+        if not meta:
+            return
+        cls_name, hour_num, sit_txt, current_sub, tag, teacher_slug = meta
+        # Usa il testo visibile effettivo delle celle se modificato
+        it2 = self.tree.item(row_idx, 2)
+        it3 = self.tree.item(row_idx, 3)
+        actual_sit = it2.text().strip() if it2 else sit_txt
+        actual_sub = it3.text().strip() if it3 else current_sub
+        self._populate_side_alternatives(row_idx, cls_name, hour_num, actual_sit, actual_sub, tag)
+
+    def _populate_side_alternatives(self, row_idx: int, cls_name: str, hour_num: int, sit_txt: str, current_sub: str, tag: str):
+        while self.side_alt_layout.count():
+            it = self.side_alt_layout.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+
+        self.lbl_side_info.setText(
+            f"<b>Classe: {cls_name}  •  {hour_num}ª Ora</b><br>"
+            f"<span style='color:#64748B;'>Situazione: {sit_txt}</span>"
+        )
+
+        # Cerca alternative calcolate dall'engine
+        alts = self.engine.last_alternatives.get((cls_name, hour_num), [])
+
+        if not alts:
+            lbl_no = QLabel("<i>Nessun docente alternativo libero a quest'ora.</i>")
+            lbl_no.setStyleSheet("color:#94A3B8; font-size:12px; margin: 8px 0;")
+            self.side_alt_layout.addWidget(lbl_no)
+        else:
+            for text_sub, sub_tag, reason in alts:
+                is_active = (text_sub.split('(')[0].strip() in current_sub)
+                bg_col = Configuration.COLORS.get(sub_tag, "#F1F5F9")
+                btn_alt = QPushButton(f"{text_sub}\n↳ {reason}")
+                btn_alt.setCursor(Qt.PointingHandCursor)
+                border_style = "2px solid #0284C7" if is_active else "1px solid #CBD5E1"
+                btn_alt.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {bg_col};
+                        border: {border_style};
+                        border-radius: 6px;
+                        padding: 8px 10px;
+                        text-align: left;
+                        font-weight: 600;
+                        font-size: 12px;
+                    }}
+                    QPushButton:hover {{
+                        border: 2px solid #0284C7;
+                    }}
+                """)
+                btn_alt.clicked.connect(lambda _, ts=text_sub, st=sub_tag, r_i=row_idx: self._apply_substitute_to_row(r_i, ts, st))
+                self.side_alt_layout.addWidget(btn_alt)
+
+        # Box Azioni e Note Rapide
+        quick_frame = QFrame()
+        quick_frame.setStyleSheet("background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px; margin-top: 8px;")
+        q_lay = QVBoxLayout(quick_frame)
+        q_lay.setContentsMargins(6, 6, 6, 6)
+        q_lay.setSpacing(5)
+
+        lbl_q = QLabel("<b>Azioni e Note Rapide:</b>")
+        lbl_q.setStyleSheet("font-size: 11px; color: #475569;")
+        q_lay.addWidget(lbl_q)
+
+        btn_edit_dlg = QPushButton("✏️ Modifica Sostituto o Nota...")
+        btn_edit_dlg.setCursor(Qt.PointingHandCursor)
+        btn_edit_dlg.setStyleSheet("padding: 5px 8px; font-size: 11px; text-align: left; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 4px;")
+        btn_edit_dlg.clicked.connect(lambda: self.open_edit_substitute_dialog(row_idx))
+        q_lay.addWidget(btn_edit_dlg)
+
+        btn_exit_1515 = QPushButton("🚪 La classe esce alle ore 15,15")
+        btn_exit_1515.setCursor(Qt.PointingHandCursor)
+        btn_exit_1515.setStyleSheet("padding: 5px 8px; font-size: 11px; text-align: left; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 4px;")
+        btn_exit_1515.clicked.connect(lambda: self.mark_selected_as_early_exit("15,15"))
+        q_lay.addWidget(btn_exit_1515)
+
+        btn_late_2 = QPushButton("⏰ La classe entra alla 2ª ora")
+        btn_late_2.setCursor(Qt.PointingHandCursor)
+        btn_late_2.setStyleSheet("padding: 5px 8px; font-size: 11px; text-align: left; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 4px;")
+        btn_late_2.clicked.connect(lambda: self.mark_selected_as_late_entry("2ª"))
+        q_lay.addWidget(btn_late_2)
+
+        self.side_alt_layout.addWidget(quick_frame)
+        self.side_alt_layout.addStretch()
+
+    def _apply_substitute_to_row(self, row_idx: int, new_sub_text: str, new_tag: str):
+        if row_idx < 0 or row_idx >= self.tree.rowCount():
+            return
+        it3 = self.tree.item(row_idx, 3)
+        it0 = self.tree.item(row_idx, 0)
+        if not it3 or not it0:
+            return
+
+        self._updating_cell = True
+        try:
+            it3.setText(new_sub_text)
+            bg_hex = Configuration.COLORS.get(new_tag, "#FFFFFF")
+            brush = QBrush(QColor(bg_hex))
+            for c in range(4):
+                item = self.tree.item(row_idx, c)
+                if item:
+                    item.setBackground(brush)
+
+            meta = list(it0.data(Qt.UserRole)) if it0.data(Qt.UserRole) else [it0.text(), 1, self.tree.item(row_idx, 2).text(), new_sub_text, new_tag, ""]
+            if len(meta) >= 5:
+                meta[3] = new_sub_text
+                meta[4] = new_tag
+            for c in range(4):
+                item = self.tree.item(row_idx, c)
+                if item:
+                    item.setData(Qt.UserRole, tuple(meta))
+        finally:
+            self._updating_cell = False
+
+        logger.info(f"Riga {row_idx} modificata: {new_sub_text} (tag: {new_tag})")
+        self._recalculate_badges_from_table()
+        # Aggiorna il pannello laterale
+        self._on_table_selection_changed()
+
+    def mark_selected_as_covered(self):
+        sel = self.tree.selectionModel().selectedRows()
+        if not sel:
+            return
+        row_idx = sel[0].row()
+        self._apply_substitute_to_row(row_idx, "COPERTA MANUALMENTE", "coperta")
+
+    def mark_selected_as_uncovered(self):
+        sel = self.tree.selectionModel().selectedRows()
+        if not sel:
+            return
+        row_idx = sel[0].row()
+        self._apply_substitute_to_row(row_idx, "CLASSE SCOPERTA", "scoperta")
+
+    def mark_selected_as_early_exit(self, custom_hour: str = "15,15"):
+        sel = self.tree.selectionModel().selectedRows()
+        if not sel:
+            return
+        row_idx = sel[0].row()
+        self._apply_substitute_to_row(row_idx, f"LA CLASSE ESCE ALLE ORE {custom_hour}", "coperta")
+
+    def mark_selected_as_late_entry(self, hour_str: str = "2ª"):
+        sel = self.tree.selectionModel().selectedRows()
+        if not sel:
+            return
+        row_idx = sel[0].row()
+        self._apply_substitute_to_row(row_idx, f"LA CLASSE ENTRA ALLA {hour_str} ORA", "coperta")
+
+    def _prompt_early_exit(self):
+        sel = self.tree.selectionModel().selectedRows()
+        if not sel:
+            return
+        row_idx = sel[0].row()
+        hour_val, ok = QInputDialog.getText(
+            self, "Uscita Anticipata",
+            "Inserisci l'orario di uscita della classe (es. 14,10 oppure 15,15):",
+            text="15,15"
+        )
+        if ok and hour_val.strip():
+            self._apply_substitute_to_row(row_idx, f"LA CLASSE ESCE ALLE ORE {hour_val.strip()}", "coperta")
+
+    def open_edit_substitute_dialog(self, row_idx: Optional[int] = None):
+        """Apre la finestra di dialogo modale per modificare il testo o scegliere da candidati."""
+        if row_idx is None:
+            sel = self.tree.selectionModel().selectedRows()
+            if not sel:
+                return
+            row_idx = sel[0].row()
+        if row_idx < 0 or row_idx >= self.tree.rowCount():
+            return
+
+        it0 = self.tree.item(row_idx, 0)
+        it1 = self.tree.item(row_idx, 1)
+        it2 = self.tree.item(row_idx, 2)
+        it3 = self.tree.item(row_idx, 3)
+        if not (it0 and it1 and it2 and it3):
+            return
+
+        cls_name = it0.text().strip()
+        hour_str = it1.text().strip()
+        sit_txt = it2.text().strip()
+        current_sub = it3.text().strip()
+
+        m_h = re.search(r'\d+', hour_str)
+        h_int = int(m_h.group(0)) if m_h else 1
+        alts = self.engine.last_alternatives.get((cls_name, h_int), [])
+        cand_list = [t[0] for t in alts]
+
+        dlg = EditSubstituteDialog(self, cls_name, hour_str, sit_txt, current_sub, cand_list)
+        if dlg.exec() and dlg.result_text:
+            new_text = dlg.result_text.strip()
+            c3_u = new_text.upper()
+            if "SCOPERTA" in c3_u:
+                tag = "scoperta"
+            elif "PAGAMENTO" in c3_u:
+                tag = "pagamento"
+            elif "DISP" in c3_u:
+                tag = "disp_class"
+            elif "SOSTEGNO" in c3_u:
+                tag = "sostegno"
+            elif "COMPRESENZA" in c3_u:
+                tag = "compresenza"
+            elif "POTENZIAMENTO" in c3_u:
+                tag = "potenziamento"
+            else:
+                tag = "coperta"
+            self._apply_substitute_to_row(row_idx, new_text, tag)
+
+    # ── MENU CONTESTUALE TABELLA ─────────────────────────────────────────────
+
+    def _show_table_context_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        if not item:
+            return
+        row = item.row()
+        self.tree.selectRow(row)
+
+        menu = QMenu(self)
+        act_edit = menu.addAction("✏️ Modifica Sostituto o Nota...")
+        act_edit.triggered.connect(lambda: self.open_edit_substitute_dialog(row))
+
+        menu.addSeparator()
+        act_exit = menu.addAction("🚪 La classe esce alle ore 15,15")
+        act_exit.triggered.connect(lambda: self.mark_selected_as_early_exit("15,15"))
+
+        act_exit_other = menu.addAction("🚪 La classe esce in anticipo...")
+        act_exit_other.triggered.connect(self._prompt_early_exit)
+
+        act_late = menu.addAction("⏰ La classe entra alla 2ª ora")
+        act_late.triggered.connect(lambda: self.mark_selected_as_late_entry("2ª"))
+
+        menu.addSeparator()
+        act_cov = menu.addAction("✅ Segna come Coperta")
+        act_cov.triggered.connect(self.mark_selected_as_covered)
+
+        act_unc = menu.addAction("⛔ Segna come Classe Scoperta")
+        act_unc.triggered.connect(self.mark_selected_as_uncovered)
+
+        menu.addSeparator()
+        act_del = menu.addAction("❌ Rimuovi riga dalla tabella")
+        act_del.triggered.connect(lambda: self.tree.removeRow(row))
+
+        act_copy = menu.addAction("📋 Copia dati riga negli appunti")
+        act_copy.triggered.connect(lambda: self._copy_row_to_clipboard(row))
+
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _copy_row_to_clipboard(self, row: int):
+        vals = [self.tree.item(row, c).text() for c in range(4) if self.tree.item(row, c)]
+        QApplication.clipboard().setText("\t".join(vals))
+
+    # ── CONFERMA PROSPETTO & STORICO ─────────────────────────────────────────
+
+    def confirm_current_plan(self):
+        if self.tree.rowCount() == 0:
+            return QMessageBox.warning(self, "Attenzione", "Nessuna riga di sostituzione presente nella tabella da confermare.")
+
+        date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        day_name = self.combo_day.currentText()
+        abs_text = self.txt_absent.toPlainText().strip()
+        short_text = self.txt_short_leave.toPlainText().strip()
+        cls_text = self.txt_classes_absent.toPlainText().strip()
+
+        rows_to_save = []
+        for r in range(self.tree.rowCount()):
+            it0 = self.tree.item(r, 0)
+            it1 = self.tree.item(r, 1)
+            it2 = self.tree.item(r, 2)
+            it3 = self.tree.item(r, 3)
+
+            c0 = it0.text().strip() if it0 else ""
+            c1 = it1.text().strip() if it1 else ""
+            c2 = it2.text().strip() if it2 else ""
+            c3 = it3.text().strip() if it3 else ""
+
+            m_h = re.search(r'\d+', c1)
+            h_int = int(m_h.group(0)) if m_h else 1
+
+            meta = it0.data(Qt.UserRole) if it0 else None
+            tag = meta[4] if (meta and len(meta) > 4) else "scoperta"
+            slug = meta[5] if (meta and len(meta) > 5) else ""
+
+            c3_u = c3.upper()
+            if "SCOPERTA" in c3_u:
+                tag = "scoperta"
+            elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
+                tag = "coperta"
+            elif "PAGAMENTO" in c3_u:
+                tag = "pagamento"
+
+            rows_to_save.append((c0, h_int, c2, c3, tag, slug))
+
+        self.db.save_confirmed_plan(date_str, day_name, abs_text, short_text, cls_text, rows_to_save)
+        self._sync_historical_engine_usage()
+        QMessageBox.information(
+            self, "Prospetto Confermato",
+            f"Il prospetto per {day_name} ({date_str}) è stato salvato nello storico!\n"
+            f"I contatori per la rotazione equa sono stati aggiornati."
+        )
+
+    def refresh_history_table(self):
+        plans = self.db.get_confirmed_plans()
+        self.table_history.setRowCount(0)
+        for r_idx, p in enumerate(plans):
+            self.table_history.insertRow(r_idx)
+            it_date = QTableWidgetItem(p['date'])
+            it_date.setTextAlignment(Qt.AlignCenter)
+            it_day = QTableWidgetItem(p['day_name'])
+            it_day.setTextAlignment(Qt.AlignCenter)
+            it_abs = QTableWidgetItem(p['absent_text'].replace('\n', ', '))
+            it_cnt = QTableWidgetItem(f"{len(p.get('rows', []))} sostituzioni")
+            it_cnt.setTextAlignment(Qt.AlignCenter)
+            it_conf = QTableWidgetItem(p.get('confirmed_at', ''))
+
+            self.table_history.setItem(r_idx, 0, it_date)
+            self.table_history.setItem(r_idx, 1, it_day)
+            self.table_history.setItem(r_idx, 2, it_abs)
+            self.table_history.setItem(r_idx, 3, it_cnt)
+            self.table_history.setItem(r_idx, 4, it_conf)
+
+            # Azioni
+            btn_box = QWidget()
+            b_l = QHBoxLayout(btn_box)
+            b_l.setContentsMargins(4, 2, 4, 2)
+            btn_load = QPushButton("Ricarica")
+            btn_load.setObjectName("PrimaryBlueBtn")
+            btn_load.clicked.connect(lambda _, plan_data=p: self._load_plan_from_history(plan_data))
+            b_l.addWidget(btn_load)
+
+            btn_del = QPushButton("Elimina")
+            btn_del.setObjectName("DangerBtn")
+            btn_del.clicked.connect(lambda _, d_str=p['date']: self._delete_plan_from_history(d_str))
+            b_l.addWidget(btn_del)
+
+            self.table_history.setCellWidget(r_idx, 5, btn_box)
+
+    def _load_plan_from_history(self, p: Dict[str, Any]):
+        try:
+            qd = QDate.fromString(p['date'], "yyyy-MM-dd")
+            if qd.isValid():
+                self.date_picker.setDate(qd)
+            self.combo_day.setCurrentText(p.get('day_name', ''))
+            self.txt_absent.setPlainText(p.get('absent_text', ''))
+            self.txt_short_leave.setPlainText(p.get('short_text', ''))
+            self.txt_classes_absent.setPlainText(p.get('classes_text', ''))
+
+            rows = p.get('rows', [])
+            self.current_results = rows
+            self._populate_table(rows)
+            self.btn_nav_today.setChecked(True)
+            self.stacked.setCurrentIndex(0)
+            QMessageBox.information(self, "Storico", f"Prospetto del {p['date']} ricaricato con successo.")
+        except Exception as e:
+            logger.error(f"Errore ricaricamento prospetto: {e}")
+
+    def _delete_plan_from_history(self, date_str: str):
+        if QMessageBox.question(self, "Conferma", f"Eliminare il prospetto del {date_str} dallo storico?",
+                                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+            self.db.delete_confirmed_plan(date_str)
+            self.refresh_history_table()
+
+    # ── ESPORTAZIONE & ANTEPRIMA STAMPA ──────────────────────────────────────
+
+    def _collect_table_export_data(self) -> Tuple[List[Tuple[Tuple[Any, ...], str]], str, str, str, str, str, str, str]:
+        """Raccoglie i dati effettivi e visibili dalla tabella (comprese tutte le modifiche digitate a mano)."""
+        rows_data = []
+        for r in range(self.tree.rowCount()):
+            it0 = self.tree.item(r, 0)
+            it1 = self.tree.item(r, 1)
+            it2 = self.tree.item(r, 2)
+            it3 = self.tree.item(r, 3)
+
+            c0 = it0.text().strip() if it0 else ""
+            c1 = it1.text().strip() if it1 else ""
+            c2 = it2.text().strip() if it2 else ""
+            c3 = it3.text().strip() if it3 else ""
+            vals = (c0, c1, c2, c3)
+
+            meta = it0.data(Qt.UserRole) if it0 else None
+            tag = meta[4] if (meta and len(meta) > 4) else "scoperta"
+
+            c3_u = c3.upper()
+            if "SCOPERTA" in c3_u:
+                tag = "scoperta"
+            elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
+                tag = "coperta"
+            elif "DISP" in c3_u:
+                tag = "disp_class"
+            elif "SOSTEGNO" in c3_u:
+                tag = "sostegno"
+            elif "COMPRESENZA" in c3_u:
+                tag = "compresenza"
+            elif "POTENZIAMENTO" in c3_u:
+                tag = "potenziamento"
+            elif "PAGAMENTO" in c3_u:
+                tag = "pagamento"
+            elif c3:
+                tag = "coperta"
+
+            rows_data.append((vals, tag))
+
+        abs_txt = self.txt_absent.toPlainText().strip()
+        short_txt = self.txt_short_leave.toPlainText().strip()
+        cls_txt = self.txt_classes_absent.toPlainText().strip()
+        teacher_txt = self.entry_teacher.text().strip()
+        off_site_txt = compute_off_site_text(teacher_txt, abs_txt, short_txt)
+        day_txt = self.combo_day.currentText()
+        date_txt = self.date_picker.date().toString("dd/MM/yyyy")
+        return rows_data, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt
+
+        abs_txt = self.txt_absent.toPlainText().strip()
+        short_txt = self.txt_short_leave.toPlainText().strip()
+        cls_txt = self.txt_classes_absent.toPlainText().strip()
+        teacher_txt = self.entry_teacher.text().strip()
+        off_site_txt = compute_off_site_text(teacher_txt, abs_txt, short_txt)
+        day_txt = self.combo_day.currentText()
+        date_txt = self.date_picker.date().toString("dd/MM/yyyy")
+        return rows_data, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt
+
+    def print_preview(self):
+        rows, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt = self._collect_table_export_data()
+        if not rows:
+            return QMessageBox.warning(self, "Attenzione", "Nessuna riga di sostituzione da stampare.")
+        html_code = generate_print_preview_html(
+            rows, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt, self.logo_path
+        )
+        open_html_in_browser(html_code, self.temp_files)
+
+    def export_excel(self):
+        if not HAS_OPENPYXL:
+            return QMessageBox.critical(self, "Errore", "Libreria openpyxl non trovata.")
+        rows, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt = self._collect_table_export_data()
+        if not rows:
+            return QMessageBox.warning(self, "Attenzione", "Nessuna riga di sostituzione da esportare.")
+        path, _ = QFileDialog.getSaveFileName(self, "Salva Foglio Excel", "Prospetto_Sostituzioni.xlsx", "Excel files (*.xlsx)")
+        if not path:
+            return
+        try:
+            export_to_excel(path, rows, abs_txt, off_site_txt, short_txt, cls_txt, date_txt, day_txt)
+            QMessageBox.information(self, "Esportazione Completata", f"File Excel salvato con successo:\n{path}")
+        except Exception as e:
+            logger.error(f"Errore esportazione Excel: {e}", exc_info=True)
+            QMessageBox.critical(self, "Errore Esportazione", f"Impossibile salvare il file Excel:\n{e}")
+
+    def export_word(self):
+        if not HAS_DOCX:
+            return QMessageBox.critical(self, "Errore", "Libreria python-docx non trovata.")
+        rows, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt = self._collect_table_export_data()
+        if not rows:
+            return QMessageBox.warning(self, "Attenzione", "Nessuna riga di sostituzione da esportare.")
+
+        dlg = WordExportModeDialog(self)
+        if not dlg.exec() or not dlg.choice:
+            return
+        mode = dlg.choice
+
+        path, _ = QFileDialog.getSaveFileName(self, "Salva Documento Word", "Prospetto_Sostituzioni.docx", "Word files (*.docx)")
+        if not path:
+            return
+        try:
+            export_to_word(
+                path, mode, rows, teacher_txt, day_txt, date_txt,
+                abs_txt, off_site_txt, short_txt, cls_txt, self.logo_path
+            )
+            QMessageBox.information(self, "Esportazione Word", f"Documento Word salvato con successo:\n{path}")
+        except Exception as e:
+            logger.error(f"Errore esportazione Word: {e}", exc_info=True)
+            QMessageBox.critical(self, "Errore Esportazione Word", f"Impossibile generare il documento:\n{e}")
+
+    # ── STATISTICHE ASSENZE ──────────────────────────────────────────────────
+
+    def update_stats_display(self):
+        w, m, t, d, det = self.db.get_stats()
+        self.lbl_kpi_w.setText(f"{w}%")
+        self.lbl_kpi_m.setText(f"{m}%")
+        self.lbl_kpi_t.setText(f"{t}%")
+        self.lbl_kpi_d.setText(str(d))
+
+        self.table_stats_details.setRowCount(0)
+        sorted_dets = sorted(det.items(), key=lambda x: x[1], reverse=True)
+        for r_idx, (t_name, h_count) in enumerate(sorted_dets):
+            self.table_stats_details.insertRow(r_idx)
+            it_name = QTableWidgetItem(str(t_name))
+            it_count = QTableWidgetItem(str(h_count))
+            it_count.setTextAlignment(Qt.AlignCenter)
+            it_count.setFont(QFont("Segoe UI", 11, QFont.Bold))
+            self.table_stats_details.setItem(r_idx, 0, it_name)
+            self.table_stats_details.setItem(r_idx, 1, it_count)
+
+    def print_stats(self):
+        w, m, t, d, agg_details = self.db.get_stats()
+        html_code = generate_stats_html(w, m, t, d, agg_details)
+        open_html_in_browser(html_code, self.temp_files)
+
+    def reset_stats(self):
+        ans = QMessageBox.question(
+            self, "Conferma Azzeramento",
+            "Vuoi davvero azzerare tutte le statistiche storiche delle assenze?\n"
+            "Verrà creato un backup automatico del database di sicurezza.",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if ans == QMessageBox.Yes:
+            self.db.reset_stats()
+            self.update_stats_display()
+            QMessageBox.information(self, "Statistiche", "Le statistiche sono state azzerate.")
+
+    # ── BACKUP & DATABASE ────────────────────────────────────────────────────
+
+    def export_db_file(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Esporta Backup Database", f"sostituzioni_db_backup_{datetime.now().strftime('%Y%m%d')}.sqlite", "SQLite DB (*.sqlite)")
+        if path:
+            try:
+                self.db.export_db(path)
+                QMessageBox.information(self, "Backup Database", "Database esportato con successo.")
+            except Exception as e:
+                QMessageBox.critical(self, "Errore", f"Impossibile esportare il database:\n{e}")
+
+    def import_db_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Importa Database SQLite", "", "SQLite DB (*.sqlite)")
+        if not path:
+            return
+        ans = QMessageBox.question(
+            self, "Conferma Importazione",
+            "L'importazione sostituirà i dati attuali (verrà creato prima un backup di sicurezza automatico).\nContinuare?",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if ans == QMessageBox.Yes:
+            try:
+                self.db.import_db(path)
+                if self.db.load_state(self.dm):
+                    self.refresh_all_data_views()
+                    self.clear_table()
+                    self.update_stats_display()
+                    self.refresh_history_table()
+                    QMessageBox.information(self, "Importazione", "Database importato con successo!")
+                else:
+                    QMessageBox.critical(self, "Errore", "Impossibile caricare lo stato dal database importato.")
+            except Exception as e:
+                QMessageBox.critical(self, "Errore Import", f"File non valido o corrotto:\n{e}")
+
+    def reset_all_data(self):
+        ans = QMessageBox.question(
+            self, "ATTENZIONE — RESET COMPLETO",
+            "Questa operazione cancellerà tutti gli orari, le disponibilità e lo storico!\n\n"
+            "Verrà creato un backup automatico. Vuoi davvero procedere?",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if ans == QMessageBox.Yes:
+            self.db.create_backup("before_full_reset")
+            self.dm = DataManager()
+            self.engine = SubstitutionEngine(self.dm)
+            self.loaded_paths = {}
+            self.clear_table()
+            self.txt_absent.clear()
+            self.txt_short_leave.clear()
+            self.txt_classes_absent.clear()
+            self.entry_teacher.clear()
+
+            with self.db.get_connection() as conn:
+                conn.execute("DELETE FROM daily_stats")
+                conn.execute("DELETE FROM settings")
+                conn.execute("DELETE FROM data_store")
+                conn.execute("DELETE FROM preview_store")
+                conn.execute("DELETE FROM confirmed_plans")
+                conn.commit()
+
+            self.refresh_all_data_views()
+            self.update_stats_display()
+            self.refresh_history_table()
+            QMessageBox.information(self, "Reset", "Tutti i dati sono stati cancellati.")
+
+    # ── AIUTO E INFORMAZIONI ──────────────────────────────────────────────────
+
+    def show_about(self):
+        AboutDialog(self).exec()
+
+    def show_guide(self):
+        GuideDialog(self, self.open_manual_html).exec()
+
+    def open_manual_html(self):
+        manual_path = Configuration.resource_path("manuale_utente.html")
+        if not os.path.exists(manual_path):
+            manual_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "manuale_utente.html")
+        if os.path.exists(manual_path):
+            open_html_in_browser(open(manual_path, encoding='utf-8').read(), self.temp_files)
+        else:
+            QMessageBox.critical(self, "Errore", "File manuale_utente.html non trovato.")
+
+    def closeEvent(self, event):
+        """Pulizia file temporanei alla chiusura."""
+        for p in self.temp_files:
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except Exception:
+                pass
+        self.db.save_state(self.dm)
+        event.accept()
+

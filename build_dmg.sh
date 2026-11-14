@@ -23,10 +23,10 @@ fi
 echo "Using Python: $($PYTHON_CMD --version)"
 
 APP_NAME="Gestione Sostituzioni"
-SCRIPT_NAME="main.py"
+SPEC_NAME="Gestione Sostituzioni.spec"
 ICON_SOURCE="alberghiero.png"
 ICNS_FILE="app_icon.icns"
-DMG_FINAL="Gestione Sostituzioni MacOs Processore M4.dmg"
+DMG_FINAL="Gestione Sostituzioni v4.0 MacOs Processore M4.dmg"
 
 echo "=========================================="
 echo "Avvio processo di build per $APP_NAME"
@@ -68,24 +68,9 @@ if [ ! -d "venv" ]; then
     ./venv/bin/pip install -r requirements.txt
 fi
 
-# 4. Esecuzione PyInstaller
-echo "Compilazione dell'applicazione con PyInstaller (ARM64)..."
-./venv/bin/pyinstaller --noconfirm --clean --windowed --onedir \
-    --name "$APP_NAME" \
-    --icon "$ICNS_FILE" \
-    --target-arch "arm64" \
-    --osx-bundle-identifier "it.gestionesostituzioni.app" \
-    --add-data "alberghiero.png:." \
-    --add-data "alberghiero.ico:." \
-    --add-data "sostituzioni_db.sqlite:." \
-    --add-data "manuale_utente.html:." \
-    --collect-all "gestione_sostituzioni" \
-    --collect-all "docx" \
-    --collect-all "lxml" \
-    --collect-all "openpyxl" \
-    --hidden-import "xlrd" \
-    --hidden-import "pandas" \
-    "$SCRIPT_NAME"
+# 4. Esecuzione PyInstaller tramite spec ufficiale v4.0
+echo "Compilazione dell'applicazione con PyInstaller (ARM64 - PySide6)..."
+./venv/bin/python -m PyInstaller --noconfirm --clean "$SPEC_NAME"
 
 # 5. Firma ad-hoc del bundle per Apple Silicon (macOS Sequoia/Sonoma)
 echo "Firma ad-hoc del bundle .app per Apple Silicon..."
@@ -105,7 +90,7 @@ ln -s /Applications "$DMG_STAGING/Applicazioni"
 
 # Aggiungi guida rapida per l'utente
 cat << 'EOF' > "$DMG_STAGING/COME INSTALLARE.txt"
-GESTIONE SOSTITUZIONI DOCENTI v3.3 (Apple Silicon M4)
+GESTIONE SOSTITUZIONI DOCENTI v4.0 (Apple Silicon M4)
 =====================================================
 
 INSTALLAZIONE:

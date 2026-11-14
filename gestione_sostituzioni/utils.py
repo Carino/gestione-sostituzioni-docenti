@@ -34,22 +34,33 @@ def to_slug(str_val: str) -> str:
     prefixes = ["DE", "DI", "LO", "LA", "IL", "DEL", "DELLA", "DEGLI", "DAL", "SAN", "SANTA", "DA"]
     if len(parts) > 1 and surname in prefixes:
         surname += parts[1]
-        # Aggiungi iniziale del nome se disponibile (dopo il cognome composto)
         if len(parts) > 2:
             surname += parts[2][:3]
     elif len(parts) > 1:
-        # Aggiungi prime 3 lettere del nome per disambiguare omonimie
         surname += parts[1][:3]
     return surname
 
 
-def is_subject(word: str) -> bool:
+def is_subject(word: str, strict_surname_guard: bool = False) -> bool:
     """
     Determina se una parola è il nome di una materia scolastica.
-    Usa match esatto per evitare falsi positivi su cognomi reali
-    (es. Francese, Converso).
+    Se strict_surname_guard=True (usato nei pool docenti come potenziamento/pagamento),
+    esclude parole ambigue che possono essere cognomi reali (es. SALA, FRANCESE, CONVERSO, GEORGI).
     """
+    if not word:
+        return False
     w = word.upper().replace('.', '').replace(',', '')
+    if strict_surname_guard:
+        SAFE_SUBJECTS = {
+            "ITALIANO", "STORIA", "INGLESE", "MATEMATICA", "RELIGIONE",
+            "SOSTEGNO", "DIRITTO", "ECONOMIA", "INFORMATICA", "SCIENZE",
+            "CHIMICA", "FISICA", "LETTERE", "LABORATORIO", "ENOGASTRONOMIA",
+            "CUCINA", "VENDITA", "ACCOGLIENZA", "TURISTICA",
+            "ALIMENTAZIONE", "TEDESCO", "SPAGNOLO", "TIC", "TTP",
+            "EDFISICA", "GEOGRAFIA"
+        }
+        return w in SAFE_SUBJECTS
+
     EXACT_MATCH = {
         "ITALIANO", "STORIA", "INGLESE", "MATEMATICA", "RELIGIONE",
         "SOSTEGNO", "DIRITTO", "ECONOMIA", "INFORMATICA", "SCIENZE",
@@ -70,10 +81,14 @@ def normalize_class(name: str) -> str:
     if not name:
         return ""
     n = name.upper().strip()
+    n = re.sub(r'\s+PALESTRA$', '', n)
     n = re.sub(r'\s+[csCS]$', '', n)
-    is_vendita = ("VENDITA" in n) or ("SALA" in n)
-    # Rimuovi parole descrittive di laboratorio/vendita per isolare la classe base
-    clean_base = re.sub(r'[\(\)\s]*(LAB|SALA|VENDITA)[\(\)\s]*', '', n).strip()
+    is_vendita = ("VENDITA" in n) or ("SALA" in n and bool(re.match(r'^[12]', n)))
+    # Per il biennio rimuovi parole descrittive di laboratorio/vendita per isolare la classe base
+    if bool(re.match(r'^[12]', n)) or "VENDITA" in n or "LAB" in n:
+        clean_base = re.sub(r'[\(\)\s]*(LAB|SALA|VENDITA)[\(\)\s]*', '', n).strip()
+    else:
+        clean_base = n.strip()
     clean_base = re.sub(r'\s+', '', clean_base)
     BIENNIO_SUFFIXES = {"AB", "BB", "CB", "DB", "EB", "FB"}
     m = re.match(r'^(\d)([A-Z]{2})$', clean_base)
@@ -87,6 +102,62 @@ def normalize_class(name: str) -> str:
     return clean_base
 
 
+def canonical_class_key(name: str) -> str:
+    """
+    Restituisce una chiave canonica univoca per il confronto esatto tra classi
+    provenienti da quadri diversi (es. '1A', '1AB', '1ABIENNIO' -> '1A',
+    '1B', '1BB', '1BABIENNIO' -> '1B', '4ACC' e '4AACC' -> '4AACC',
+    '1ABIENNIO VENDITA' e '1ASALA' -> '1A_VENDITA').
+    """
+    if not name:
+        return ""
+    norm = normalize_class(name)
+    u = norm.upper().strip()
+
+    # Gestione esplicita laboratorio vendita/sala biennio
+    is_bi_sala = False
+    if u.endswith(" VENDITA") or (re.match(r'^[12][A-F]SALA$', u)):
+        is_bi_sala = True
+        u = u.replace(" VENDITA", "")
+        if u.endswith("SALA"):
+            u = u[:-4]
+
+    # Biennio: estrai anno (1 o 2) e sezione (A-F)
+    m_bi = re.match(r'^([12])\s*([A-F])', u)
+    if m_bi:
+        base = f"{m_bi.group(1)}{m_bi.group(2)}"
+        return f"{base}_VENDITA" if is_bi_sala else base
+
+    # Triennio: normalizza 3ACC / 3AACC -> 3AACC, 5ASAL / 5ASALA -> 5ASAL
+    m_tri = re.match(r'^([3-5])([A-F]?)(ACC|ENO|SAL|SALA)?$', u)
+    if m_tri:
+        yr = m_tri.group(1)
+        sec = m_tri.group(2) or 'A'
+        spec = m_tri.group(3) or ''
+        if spec == 'SALA':
+            spec = 'SAL'
+        return f"{yr}{sec}{spec}"
+
+    return u
+
+
+def classes_match(cls_a: str, cls_b: str) -> bool:
+    """
+    Confronta due nomi di classe in modo rigoroso (senza falsi positivi da sottostringa
+    come '3A' in '3ACC').
+    """
+    if not cls_a or not cls_b:
+        return False
+    if cls_a.strip().upper() == cls_b.strip().upper():
+        return True
+    ka = canonical_class_key(cls_a)
+    kb = canonical_class_key(cls_b)
+    if ka and kb:
+        return ka == kb
+    na = normalize_class(cls_a)
+    nb = normalize_class(cls_b)
+    return bool(na and nb and na == nb)
+
 
 def resolve_school_class(raw_text: str) -> str:
     """
@@ -98,7 +169,7 @@ def resolve_school_class(raw_text: str) -> str:
     if not raw_text:
         return ""
     text = ' '.join(raw_text.replace('\n', ' ').strip().split()).upper()
-    if any(k in text for k in ['RICEVIMENTO', 'DISPOSIZIONE', 'AULA BES', 'F.S.', 'COORDINAMENTO']):
+    if any(k in text for k in ['RICEVIMENTO', 'DISPOSIZIONE', 'AULA BES', 'F.S.', 'COORDINAMENTO', 'INCLUSIONE']):
         return ""
 
     # Triennio (classi 3, 4, 5)
@@ -144,24 +215,26 @@ def resolve_school_class(raw_text: str) -> str:
 def get_hour(text: str) -> int:
     """
     Estrae il numero dell'ora scolastica da una stringa.
-    Supporta sia ore scolastiche ordinali (1-8) che fasce orarie reali (08:00-15:00).
+    Supporta sia ore ordinali (1-8, o '1ª') sia fasce orarie reali (07:45 - 15:30).
     """
     if not text:
         return 0
-    s = text.strip()
+    s = text.strip().replace('ª', '').replace('°', '')
     # Tentativo 1: Numero semplice 1-8 (ora scolastica diretta)
     if s.isdigit():
         h = int(s)
         if 1 <= h <= 8:
             return h
     # Tentativo 2: Formato orario HH:MM o HH.MM
-    match = re.search(r'(^|\s|:)0?(\d{1,2})[:\.]', s)
+    match = re.search(r'(^|\s|:)0?(\d{1,2})[:\.](\d{2})?', s)
     if not match:
         match = re.search(r'^0?(\d{1,2})$', s)
     if match:
         try:
             val = match.group(2) if len(match.groups()) > 1 and match.group(2) else match.group(1)
             h = int(val)
+            if h == 7:
+                return 1
             if 8 <= h <= 15:
                 return h - 7
         except Exception:

@@ -2,7 +2,7 @@
 cd "$(dirname "$0")"
 
 echo "=========================================="
-echo "Gestione Sostituzioni 3.3 - Avvio in corso..."
+echo "Gestione Sostituzioni 4.0 (PySide6) - Avvio in corso..."
 echo "Processore: $(uname -m)"
 echo "OS: $(sw_vers -productVersion)"
 echo "=========================================="
@@ -27,9 +27,5 @@ if [ ! -d "venv" ]; then
     ./venv/bin/pip install -r requirements.txt
 fi
 
-echo "Lancio di Gestione Sostituzioni 3.2 (architettura modulare)..."
-if [ -f "main.py" ]; then
-    ./venv/bin/python3 main.py
-else
-    ./venv/bin/python3 Gestione_docenti_refactored.py
-fi
+echo "Lancio di Gestione Sostituzioni 4.0..."
+./venv/bin/python3 main.py "$@"

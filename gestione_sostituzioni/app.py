@@ -389,13 +389,13 @@ class App(tk.Tk):
         tree_frame.pack(fill="both", expand=True, pady=5)
         self.tree = ttk.Treeview(tree_frame, columns=("class", "hour", "orig", "sub"),
                                   show="headings", height=15)
-        self.tree.heading("class", text="CLASSE")
+        self.tree.heading("class", text="CLASSE ↕", command=lambda: self._sort_column("class", False))
         self.tree.column("class", width=90, minwidth=70, anchor="center")
-        self.tree.heading("hour", text="ORA")
+        self.tree.heading("hour", text="ORA ↕", command=lambda: self._sort_column("hour", False))
         self.tree.column("hour", width=60, minwidth=50, anchor="center")
-        self.tree.heading("orig", text="SITUAZIONE")
+        self.tree.heading("orig", text="SITUAZIONE ↕", command=lambda: self._sort_column("orig", False))
         self.tree.column("orig", width=320, minwidth=250, anchor="w")
-        self.tree.heading("sub", text="SOSTITUZIONE")
+        self.tree.heading("sub", text="SOSTITUZIONE ↕", command=lambda: self._sort_column("sub", False))
         self.tree.column("sub", width=650, minwidth=400, anchor="w", stretch=True)
 
         sb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
@@ -737,6 +737,35 @@ class App(tk.Tk):
                 messagebox.showerror("Errore Salvataggio", str(e))
 
         EditorWindow(self, title, content, save_callback, max_rows=limit)
+
+    def _sort_column(self, col: str, reverse: bool):
+        """Riordina le righe della tabella cliccando sull'intestazione di colonna."""
+        col_idx = {"class": 0, "hour": 1, "orig": 2, "sub": 3}.get(col, 0)
+        items = self.tree.get_children("")
+        if not items:
+            return
+
+        def sort_key(item_id):
+            vals = self.tree.item(item_id, "values")
+            val = str(vals[col_idx]) if len(vals) > col_idx else ""
+            if col == "hour":
+                m = re.search(r'\d+', val)
+                return int(m.group(0)) if m else 0
+            elif col == "class":
+                m = re.match(r'^(\d+)(.*)$', val.strip())
+                return (int(m.group(1)), m.group(2).upper()) if m else (999, val.upper())
+            return val.upper()
+
+        sorted_items = sorted(items, key=sort_key, reverse=reverse)
+        for idx, item_id in enumerate(sorted_items):
+            self.tree.move(item_id, "", idx)
+
+        # Inverte la direzione per il prossimo clic
+        arrow = " 🔽" if reverse else " 🔼"
+        labels = {"class": "CLASSE", "hour": "ORA", "orig": "SITUAZIONE", "sub": "SOSTITUZIONE"}
+        for c in ("class", "hour", "orig", "sub"):
+            lbl = labels[c] + (arrow if c == col else " ↕")
+            self.tree.heading(c, text=lbl, command=lambda _c=c, _r=(not reverse if _c == col else False): self._sort_column(_c, _r))
 
     def refresh_labels(self):
         """Aggiorna le etichette dei riquadri file con lo stato attuale."""
