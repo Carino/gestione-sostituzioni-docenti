@@ -61,12 +61,12 @@ app = BUNDLE(
     name='Gestione Sostituzioni.app',
     icon='app_icon.icns',
     bundle_identifier='it.gestionesostituzioni.app',
-    version='4.0.0',
+    version='4.1.0',
     info_plist={
         'CFBundleName': 'Gestione Sostituzioni',
-        'CFBundleDisplayName': 'Gestione Sostituzioni v4.0',
-        'CFBundleShortVersionString': '4.0.0',
-        'CFBundleVersion': '4.0.0',
+        'CFBundleDisplayName': 'Gestione Sostituzioni v4.1',
+        'CFBundleShortVersionString': '4.1.0',
+        'CFBundleVersion': '4.1.0',
         'NSHighResolutionCapable': True,
     },
 )

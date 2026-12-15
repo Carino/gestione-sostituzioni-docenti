@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Dict, List
 
 from .config import Configuration
-from .utils import to_slug, normalize_class
+from .utils import to_slug, normalize_class, parse_absent_classes
 from .data_manager import DataManager
 from .database import DatabaseHandler
 from .engine import SubstitutionEngine
@@ -1415,10 +1415,10 @@ class App(tk.Tk):
                 blacklist.append(t)
 
         raw_cls_abs = self.txt_classes_absent.get("1.0", "end")
-        absent_classes_slugs = [normalize_class(x) for x in re.split(r'[\n,]+', raw_cls_abs) if len(x) > 1]
+        absent_classes_map = parse_absent_classes(raw_cls_abs)
 
         results = self.engine.find_substitutions(day, processing_targets, blacklist,
-                                                  short_leaves_map, absent_classes_slugs)
+                                                  short_leaves_map, absent_classes_map)
         # Sort results by Class and Hour
         results.sort(key=lambda x: (x[0], x[1]))
 

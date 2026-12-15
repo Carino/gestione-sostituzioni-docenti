@@ -1,9 +1,9 @@
 """
 gestione_sostituzioni.qt_dialogs
-Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.0:
+Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.1:
 - QtEditorDialog: editor tabellare CSV avanzato con protezione anti-troncamento
-- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.0
-- AboutDialog: finestra informazioni versione 4.0 (10 Novembre 2026)
+- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.1
+- AboutDialog: finestra informazioni versione 4.1 (15 Dicembre 2026)
 - WordExportModeDialog: selezione modalità esportazione Word (A Colori / B-N)
 - TeacherSelectionDialog: selezione rapida docenti con checkbox per "Applica a Filtro"
 """
@@ -272,7 +272,8 @@ class GuideDialog(QDialog):
             <li><b>Docenti Assenti / Permessi Brevi / Classi Assenti:</b>
                 <ul>
                     <li>Usa il <b>selettore con autocompletamento</b> per cercare il docente per cognome o nome e premi <b>➕ Aggiungi</b> (o Invio).</li>
-                    <li>Per i <b>Permessi Brevi</b>, seleziona le ore con i <b>pulsanti rapidi 1ª–8ª</b> (oppure con l'intervallo <i>Da/A</i>) e clicca su <b>➕ Aggiungi Permesso</b>.</li>
+                    <li>Per i <b>Permessi Brevi</b>, seleziona le ore con i selettori <i>Da/A</i> e clicca su <b>➕ Aggiungi</b>.</li>
+                    <li>Per le <b>Classi Assenti</b>, scegli <b>Tutto</b> per l'intera giornata oppure seleziona le <b>singole ore</b> (es. <code>3AENO 4 5</code> o <code>3AENO 4-6</code>) per liberare i docenti in orario solo in quelle specifiche ore.</li>
                     <li>Resta sempre attiva anche la scrittura o il copia-incolla libero nei tre riquadri.</li>
                 </ul>
             </li>
@@ -286,24 +287,23 @@ class GuideDialog(QDialog):
             </li>
         </ol>
 
-        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.0</h3>
+        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.1</h3>
         <ol>
             <li><b>🟢 Compresenza Curricolare</b> (Riquadro 1 — costo zero, continuità del gruppo classe)</li>
             <li><b>🟣 Compresenza Sostegno</b> (Riquadro 6 — docente di sostegno già assegnato alla classe)</li>
-            <li><b>🟡 Docente Liberato da Classe Assente</b> (curricolare o sostegno la cui classe è in gita/stage)</li>
+            <li><b>🟡 Docente Liberato da Classe Assente</b> (curricolare, sostegno o alternativa la cui classe è assente tutto il giorno o in quella specifica ora)</li>
             <li><b>🔵 Disposizione Oraria</b> (ore <code>D / DISP</code> dall'Orario Personale, Riquadro 2)</li>
             <li><b>🟠 Potenziamento (Round-Robin)</b> (Riquadro 4 — bilanciato equamente sullo storico)</li>
             <li><b>💶 Ore a Pagamento (Round-Robin)</b> (Riquadro 5 — rotazione equa tra i disponibili)</li>
             <li><b>⛔ Classe Scoperta</b> (con annotazione automatica di eventuale <i>Materia Alternativa</i>)</li>
         </ol>
 
-        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.0 ({Configuration.APP_DATE})</h3>
+        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.1 ({Configuration.APP_DATE})</h3>
         <ul>
-            <li><b>Nuova interfaccia grafica nativa PySide6 (Qt 6):</b> barra laterale di navigazione, pulsanti cromatici nativi anche su macOS, contatori riepilogativi in tempo reale e barra di ricerca istantanea sulla tabella.</li>
-            <li><b>Pannello Laterale «Alternative per l'Ora»:</b> mostra con un clic tutte le opzioni di copertura disponibili per la riga selezionata, oltre al doppio clic e al menu contestuale.</li>
-            <li><b>Selettore Data con Calendario e Storico Prospetti:</b> associazione automatica data → giorno della settimana, salvataggio dei prospetti confermati e statistiche registrate sulla data effettiva.</li>
-            <li><b>Motore v4.0 potenziato:</b> riconoscimento delle ore a <i>Disposizione (D)</i>, rotazione Round-Robin estesa anche alle ore a pagamento e basata sullo storico confermato, confronto rigoroso delle classi (senza falsi positivi tra <code>3A</code> e <code>3ACC</code>) e protezione dei cognomi omonimi a materie (es. <i>Sala, Francese</i>).</li>
-            <li><b>Backup Automatici del Database:</b> salvataggio automatico di sicurezza prima di importazioni o azzeramenti.</li>
+            <li><b>Classi Assenti per Singole Ore (Assenze Parziali):</b> nel riquadro arancione <i>Classi Assenti</i> è ora possibile indicare sia l'intera giornata (<code>3AENO</code>) sia singole ore o intervalli (<code>3AENO 4 5</code> oppure <code>3AENO 4-6</code>) tramite il nuovo selettore orario <i>Tutto / Da-A</i>. I docenti curricolari, di sostegno e di materia alternativa della classe vengono liberati e resi disponibili per sostituzioni esclusivamente in quelle ore.</li>
+            <li><b>Modifica Diretta in Cella ed Export Fedele:</b> doppio clic su qualsiasi cella per digitare note libere (es. <i>«LA CLASSE ESCE ALLE ORE 15,15»</i>), riflesse fedelmente in Word, PDF, Excel e Storico.</li>
+            <li><b>Ordinamento Dinamico per Intestazione:</b> un clic su <i>CLASSE</i>, <i>ORA</i>, <i>SITUAZIONE</i> o <i>SOSTITUZIONE</i> riordina istantaneamente la tabella.</li>
+            <li><b>Interfaccia nativa PySide6 (Qt 6), Storico Prospetti e Backup Automatici</b> introdotti dalla v4.0.</li>
         </ul>
         """
 

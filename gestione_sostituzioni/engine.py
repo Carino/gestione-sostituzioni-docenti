@@ -1,13 +1,14 @@
 """
 gestione_sostituzioni.engine
-Motore di calcolo delle sostituzioni (Versione 4.0).
+Motore di calcolo delle sostituzioni (Versione 4.1).
 Supporta gerarchia estesa, rotazione Round-Robin persistente/idempotente,
-confronto rigoroso delle classi e raccolta delle alternative per ogni ora.
+confronto rigoroso delle classi, classi assenti per l'intera giornata o per singole ore
+e raccolta delle alternative per ogni ora.
 """
 
 import re
 import logging
-from typing import Dict, List, Tuple, Any
+from typing import Dict, List, Tuple, Any, Optional, Union, Collection, Set
 
 from .data_manager import DataManager
 from .utils import to_slug, is_subject, normalize_class, classes_match
@@ -37,9 +38,15 @@ class SubstitutionEngine:
 
     def find_substitutions(self, day: str, target_teachers_slugs: List[str],
                            blacklist: List[str], short_leaves: Dict[str, List[int]],
-                           absent_classes_slugs: List[str]) -> List[Tuple[Any, ...]]:
+                           absent_classes_slugs: Union[List[str], Dict[str, Optional[Collection[int]]]]) -> List[Tuple[Any, ...]]:
         """
         Calcola le sostituzioni per i docenti indicati nel giorno specificato.
+
+        Args:
+            absent_classes_slugs:
+                - lista di classi assenti per l'intera giornata (es. ["3AENO", "2B"]), oppure
+                - dizionario {classe: None | {h1, h2, ...}} dove None indica l'intera giornata
+                  e un insieme/lista di ore indica l'assenza parziale solo in quelle ore.
 
         Returns:
             Lista di tuple (classe, ora, situazione, sostituzione, tag, teacher_slug)
@@ -54,32 +61,59 @@ class SubstitutionEngine:
         self.pot_usage = dict(self._base_pot_usage)
         self.pay_usage = dict(self._base_pay_usage)
 
+        # Normalizza absent_classes_slugs in mappa {classe: Optional[Set[int]]}
+        absent_classes_map: Dict[str, Optional[Set[int]]] = {}
+        if isinstance(absent_classes_slugs, dict):
+            for a_cls, hrs in absent_classes_slugs.items():
+                if not a_cls:
+                    continue
+                norm_c = normalize_class(str(a_cls))
+                if not norm_c:
+                    continue
+                if hrs is None:
+                    absent_classes_map[norm_c] = None
+                else:
+                    h_set = {int(x) for x in hrs}
+                    if not h_set:
+                        absent_classes_map[norm_c] = None
+                    elif norm_c in absent_classes_map:
+                        if absent_classes_map[norm_c] is not None:
+                            absent_classes_map[norm_c].update(h_set)
+                    else:
+                        absent_classes_map[norm_c] = h_set
+        elif absent_classes_slugs:
+            for a_cls in absent_classes_slugs:
+                if a_cls:
+                    absent_classes_map[normalize_class(str(a_cls))] = None
+
         def is_teacher_absent(t_slug: str, h_int: int) -> bool:
             return (t_slug in blacklist) or (t_slug in short_leaves and h_int in short_leaves[t_slug])
 
-        def cls_matches_absent(c_name: str, absent_list: List[str]) -> bool:
-            """Verifica se il nome della classe corrisponde a una classe assente (senza falsi positivi 3A/3ACC)."""
-            if not c_name or not absent_list:
+        def cls_matches_absent(c_name: str, h_int: Optional[int] = None) -> bool:
+            """Verifica se la classe è assente (tutto il giorno o nella specifica ora h_int)."""
+            if not c_name or not absent_classes_map:
                 return False
-            for a in absent_list:
-                if a and classes_match(c_name, a):
-                    return True
+            for a_cls, hrs in absent_classes_map.items():
+                if a_cls and classes_match(c_name, a_cls):
+                    if hrs is None or h_int is None or h_int in hrs:
+                        return True
             return False
 
         def tokenize_cell(text: str) -> List[str]:
             clean = re.sub(r'[\-\/\.;&,]', ' ', text.upper())
             return [w for w in clean.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
 
-        # Raccolta docenti liberati dalle classi assenti
-        if absent_classes_slugs:
+        # Raccolta docenti liberati dalle classi assenti (intere giornate o singole ore)
+        if absent_classes_map:
             # 1. Docenti curriculari liberati (db_main)
             for cls_key in self.dm.db_main:
-                if cls_matches_absent(cls_key, absent_classes_slugs) and day in self.dm.db_main[cls_key]:
+                if day in self.dm.db_main[cls_key]:
                     for h, cell in self.dm.db_main[cls_key][day].items():
-                        for t in tokenize_cell(cell['text']):
-                            t_slug = to_slug(t)
-                            if not is_teacher_absent(t_slug, h) and not any(to_slug(x) == t_slug for x in freed_teachers[h]):
-                                freed_teachers[h].append(t)
+                        if cls_matches_absent(cls_key, h):
+                            for t in tokenize_cell(cell['text']):
+                                t_slug = to_slug(t)
+                                if not is_teacher_absent(t_slug, h) and not any(to_slug(x) == t_slug for x in freed_teachers[h]):
+                                    freed_teachers[h].append(t)
 
             # 2. Docenti di sostegno liberati dalle classi assenti (db_sos)
             for s_slug, s_data in self.dm.db_sos.items():
@@ -91,10 +125,23 @@ class SubstitutionEngine:
                             h_int = int(h_val)
                         except (ValueError, TypeError):
                             continue
-                        if sos_cls and cls_matches_absent(sos_cls, absent_classes_slugs):
+                        if sos_cls and cls_matches_absent(sos_cls, h_int):
                             if not is_teacher_absent(s_slug, h_int) and not any(to_slug(x) == s_slug for x in freed_teachers[h_int]):
                                 s_name = s_data.get('_name', s_slug)
                                 freed_teachers[h_int].append(s_name)
+
+            # 3. Docenti di materia alternativa liberati dalle classi assenti (db_alt)
+            if day in self.dm.db_alt:
+                for h_val, alt_map in self.dm.db_alt[day].items():
+                    try:
+                        h_int = int(h_val)
+                    except (ValueError, TypeError):
+                        continue
+                    for alt_cls, alt_teacher in alt_map.items():
+                        if alt_cls and cls_matches_absent(alt_cls, h_int):
+                            a_slug = to_slug(alt_teacher)
+                            if a_slug and not is_teacher_absent(a_slug, h_int) and not any(to_slug(x) == a_slug for x in freed_teachers[h_int]):
+                                freed_teachers[h_int].append(alt_teacher)
 
         self.last_freed_teachers = {h: list(freed_teachers[h]) for h in freed_teachers}
 
@@ -254,10 +301,10 @@ class SubstitutionEngine:
         for teacher_slug in target_teachers_slugs:
             covered_hours = set()
             for cls in self.dm.db_main:
-                if cls_matches_absent(cls, absent_classes_slugs):
-                    continue
                 if day in self.dm.db_main[cls]:
                     for h in range(1, 9):
+                        if cls_matches_absent(cls, h):
+                            continue
                         if h in self.dm.db_main[cls][day]:
                             cell = self.dm.db_main[cls][day][h]
                             tokens = [to_slug(w) for w in tokenize_cell(cell['text'])]
@@ -281,7 +328,7 @@ class SubstitutionEngine:
                         h_int = int(h_key)
                     except (ValueError, TypeError):
                         continue
-                    if h_int in covered_hours or cls_matches_absent(cls, absent_classes_slugs):
+                    if h_int in covered_hours or cls_matches_absent(cls, h_int):
                         continue
                     covered_hours.add(h_int)
                     existing_idx = next((i for i, r in enumerate(results) if classes_match(r[0], cls) and r[1] == h_int), None)
@@ -301,7 +348,7 @@ class SubstitutionEngine:
                     if h in self.dm.db_alt[day]:
                         for cls, alt_teacher in self.dm.db_alt[day][h].items():
                             if to_slug(alt_teacher) == teacher_slug:
-                                if cls_matches_absent(cls, absent_classes_slugs):
+                                if cls_matches_absent(cls, h):
                                     continue
                                 if teacher_slug in short_leaves and h not in short_leaves[teacher_slug]:
                                     continue

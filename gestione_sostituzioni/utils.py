@@ -6,6 +6,7 @@ normalizzazione classi e parsing ore.
 
 import re
 import logging
+from typing import Dict, Optional, Set
 
 from .config import Configuration
 
@@ -241,3 +242,66 @@ def get_hour(text: str) -> int:
             logger.debug(f"Impossibile interpretare ora da: '{text}'")
             return 0
     return 0
+
+
+def parse_absent_classes(raw_text: str) -> Dict[str, Optional[Set[int]]]:
+    """
+    Analizza il testo delle classi assenti (intere giornate o singole ore).
+
+    Formati supportati (separati da a capo, virgola o punto e virgola):
+    - "3AENO"                -> assente tutto il giorno (valore None)
+    - "1ABIENNIO VENDITA"    -> assente tutto il giorno (valore None)
+    - "3AENO 4 5"            -> assente solo alla 4ª e 5ª ora (valore {4, 5})
+    - "3AENO 4-6"            -> assente dalla 4ª alla 6ª ora (valore {4, 5, 6})
+    - "1ABIENNIO VENDITA 2ª 3ª" -> assente alla 2ª e 3ª ora (valore {2, 3})
+
+    Se la stessa classe compare più volte:
+    - una voce "tutto il giorno" prevale sulle ore parziali;
+    - più voci parziali uniscono i rispettivi insiemi di ore.
+    """
+    result: Dict[str, Optional[Set[int]]] = {}
+    if not raw_text:
+        return result
+
+    for entry in re.split(r'[\n,;]+', raw_text):
+        entry = entry.strip()
+        if len(entry) <= 1:
+            continue
+
+        tokens = entry.split()
+        hours: Set[int] = set()
+
+        # Estrae eventuali ore o intervalli orari in coda (mantenendo almeno 1 token per la classe)
+        while len(tokens) > 1:
+            tok = tokens[-1].strip()
+            m_range = re.match(r'^([1-8])[ª°]?\s*-\s*([1-8])[ª°]?$', tok)
+            if m_range:
+                h1, h2 = int(m_range.group(1)), int(m_range.group(2))
+                if h1 > h2:
+                    h1, h2 = h2, h1
+                hours.update(range(h1, h2 + 1))
+                tokens.pop()
+                continue
+            m_single = re.match(r'^([1-8])[ª°]?$', tok)
+            if m_single:
+                hours.add(int(m_single.group(1)))
+                tokens.pop()
+                continue
+            break
+
+        cls_raw = " ".join(tokens).strip()
+        cls_norm = normalize_class(cls_raw)
+        if not cls_norm or len(cls_norm) <= 1:
+            continue
+
+        if not hours:
+            # Assente tutto il giorno
+            result[cls_norm] = None
+        else:
+            if cls_norm in result:
+                if result[cls_norm] is not None:
+                    result[cls_norm].update(hours)
+            else:
+                result[cls_norm] = set(hours)
+
+    return result

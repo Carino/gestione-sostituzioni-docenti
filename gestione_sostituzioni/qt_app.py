@@ -1,6 +1,6 @@
 """
 gestione_sostituzioni.qt_app
-Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.0.
+Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.1.
 Organizzata con sidebar di navigazione, percorso giornaliero guidato,
 pannello laterale interattivo delle alternative, archivio storico e statistiche.
 """
@@ -26,7 +26,7 @@ from .config import Configuration
 from .data_manager import DataManager
 from .database import DatabaseHandler
 from .engine import SubstitutionEngine
-from .utils import to_slug, normalize_class, get_hour
+from .utils import to_slug, normalize_class, get_hour, parse_absent_classes
 from .exporters import (
     export_to_excel, export_to_word, generate_print_preview_html,
     generate_stats_html, open_html_in_browser, compute_off_site_text,
@@ -341,7 +341,7 @@ class DropFileBox(QFrame):
 
 
 class QtApp(QMainWindow):
-    """Finestra principale dell'applicazione Gestione Sostituzioni v4.0."""
+    """Finestra principale dell'applicazione Gestione Sostituzioni v4.1."""
 
     def __init__(self):
         super().__init__()
@@ -591,7 +591,8 @@ class QtApp(QMainWindow):
 
         # 3. Classi Assenti
         box_cls, self.txt_classes_absent, self.cb_classes = self._create_input_box(
-            "CLASSI ASSENTI (Gite/Stage)", "#D97706", mode="class"
+            "CLASSI ASSENTI (Gite/Stage/Ore)", "#D97706", mode="class",
+            hint="Formato: 3AENO (tutto il giorno) oppure 3AENO 4 5 (solo ore 4 e 5)"
         )
         inputs_frame.addWidget(box_cls, 1)
 
@@ -767,13 +768,42 @@ class QtApp(QMainWindow):
             btn_add.setObjectName("SecondaryBtn")
             btn_add.clicked.connect(lambda: self._add_quick_short_leave(txt, cb, cb_from, cb_to))
             quick_row.addWidget(btn_add)
+        elif mode == "class":
+            # Selettore ore opzionale (Tutto il giorno oppure Da - A ora)
+            lbl_da = QLabel("Ore:")
+            lbl_da.setStyleSheet("font-size: 11px; font-weight: 600;")
+            quick_row.addWidget(lbl_da)
+
+            cb_from = QComboBox()
+            cb_from.addItems(["Tutto"] + [f"{h}ª" for h in range(1, 9)])
+            cb_from.setFixedWidth(68)
+            cb_from.setToolTip("Seleziona 'Tutto' per l'intera giornata oppure l'ora di inizio assenza")
+            quick_row.addWidget(cb_from)
+
+            cb_to = QComboBox()
+            cb_to.addItems([f"{h}ª" for h in range(1, 9)])
+            cb_to.setFixedWidth(54)
+            cb_to.setEnabled(False)
+            cb_to.setToolTip("Ora di fine assenza della classe")
+            quick_row.addWidget(cb_to)
+
+            def _on_cls_from_changed(idx, _to=cb_to):
+                if idx == 0:
+                    _to.setEnabled(False)
+                else:
+                    _to.setEnabled(True)
+                    _to.setCurrentIndex(idx - 1)
+
+            cb_from.currentIndexChanged.connect(_on_cls_from_changed)
+
+            btn_add = QPushButton("➕ Aggiungi")
+            btn_add.setObjectName("SecondaryBtn")
+            btn_add.clicked.connect(lambda: self._add_quick_class(txt, cb, cb_from, cb_to))
+            quick_row.addWidget(btn_add)
         else:
             btn_add = QPushButton("➕ Aggiungi")
             btn_add.setObjectName("SecondaryBtn")
-            if mode == "teacher":
-                btn_add.clicked.connect(lambda: self._add_quick_teacher(txt, cb))
-            else:
-                btn_add.clicked.connect(lambda: self._add_quick_class(txt, cb))
+            btn_add.clicked.connect(lambda: self._add_quick_teacher(txt, cb))
             quick_row.addWidget(btn_add)
 
         l.addLayout(quick_row)
@@ -1202,16 +1232,28 @@ class QtApp(QMainWindow):
         txt.setPlainText("\n".join(lines) + "\n")
         cb.setCurrentIndex(0)
 
-    def _add_quick_class(self, txt: QTextEdit, cb: QComboBox):
+    def _add_quick_class(self, txt: QTextEdit, cb: QComboBox,
+                         cb_from: Optional[QComboBox] = None, cb_to: Optional[QComboBox] = None):
         sel = cb.currentText().strip()
         if not sel:
             return
+        entry = sel
+        if cb_from is not None and cb_from.currentIndex() > 0:
+            h_start = int(cb_from.currentText().replace("ª", ""))
+            h_end = int(cb_to.currentText().replace("ª", "")) if cb_to is not None else h_start
+            if h_start > h_end:
+                h_start, h_end = h_end, h_start
+            hours_str = " ".join(str(h) for h in range(h_start, h_end + 1))
+            entry = f"{sel} {hours_str}"
+
         curr = txt.toPlainText().strip()
         lines = [x.strip() for x in curr.splitlines() if x.strip()]
-        if sel not in lines:
-            lines.append(sel)
+        if entry not in lines:
+            lines.append(entry)
             txt.setPlainText("\n".join(lines) + "\n")
         cb.setCurrentIndex(0)
+        if cb_from is not None:
+            cb_from.setCurrentIndex(0)
 
     def _apply_absent_to_filter(self):
         curr = self.txt_absent.toPlainText().strip()
@@ -1292,13 +1334,13 @@ class QtApp(QMainWindow):
                 blacklist.append(t)
 
         raw_cls = self.txt_classes_absent.toPlainText().strip()
-        absent_classes_slugs = [normalize_class(x) for x in re.split(r'[\n,]+', raw_cls) if len(x.strip()) > 1]
+        absent_classes_map = parse_absent_classes(raw_cls)
 
         # Sincronizza utilizzo storico prima del calcolo
         self._sync_historical_engine_usage()
 
         results = self.engine.find_substitutions(
-            day, processing_targets, blacklist, short_leaves_map, absent_classes_slugs
+            day, processing_targets, blacklist, short_leaves_map, absent_classes_map
         )
         results.sort(key=lambda x: (x[0], x[1]))
         self.current_results = results

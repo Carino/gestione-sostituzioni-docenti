@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Gestione Sostituzioni v4.0 — Entry Point Modulare
+Gestione Sostituzioni v4.1 — Entry Point Modulare
 Avvia l'applicazione nativa in PySide6 (Qt 6) con supporto fallback.
 """
 

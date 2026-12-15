@@ -1,4 +1,4 @@
-# 🏫 Gestione Sostituzioni Docenti (v4.0)
+# 🏫 Gestione Sostituzioni Docenti (v4.1)
 
 > **Applicazione desktop professionale in PySide6 (Qt 6) per l'automazione, l'ottimizzazione e l'assegnazione trasparente ed equa delle supplenze scolastiche giornaliere.**  
 > *Sviluppata specificamente per Istituti Scolastici Superiori, Istituti Alberghieri (IPSEOA) e Secondari di Secondo Grado.*
@@ -26,7 +26,7 @@
 
 ## 🏢 Panoramica e Obiettivi
 
-Il software **Gestione Sostituzioni Docenti v4.0** automatizza il processo quotidiano di copertura delle classi scoperte a causa di assenze, permessi brevi e uscite didattiche.
+Il software **Gestione Sostituzioni Docenti v4.1** automatizza il processo quotidiano di copertura delle classi scoperte a causa di assenze, permessi brevi e uscite didattiche (giornaliere o parziali per singole ore).
 
 L'applicazione incrocia istantaneamente gli orari curricolari, gli orari personali dei docenti, le ore a disposizione (`D / DISP`), le attività di potenziamento, i docenti di sostegno e le disponibilità a pagamento per proporre la soluzione ottimale ed economica:
 
@@ -90,7 +90,7 @@ L'applicazione gestisce in modo conforme alle norme scolastiche i 3 scenari dell
 * **Ordinamento Dinamico per Intestazione**: un clic sull'intestazione di colonna (*Classe*, *Ora*, *Situazione*, *Sostituzione*) riordina all'istante l'elenco in ordine naturale o alfabetico con freccia visiva (utile per visualizzare per orario, per classe o per nome del docente assente).
 * **Modifica Diretta in Cella e Note Veloci**: doppio clic o <kbd>F2</kbd> per digitare annotazioni libere (es. *«LA CLASSE ESCE ALLE ORE 15,15»*), esportate fedelmente al 100% in Word, PDF ed Excel.
 * **Selettore Data a Calendario**: impostazione automatica del giorno della settimana in base alla data scelta.
-* **Selettore Ore Rapido per Permessi Brevi**: selezione intuitiva dell'intervallo orario da 1ª a 8ª ora.
+* **Selettore Ore Rapido per Permessi Brevi e Classi Assenti (v4.1)**: selezione intuitiva dell'intervallo orario da 1ª a 8ª ora per i permessi brevi e opzione *Tutto / Da-A ora* per le classi assenti anche solo per alcune ore (es. `3AENO 4 5` o `3AENO 4-6`), liberando i relativi docenti curricolari, di sostegno e di materia alternativa solo in quelle specifiche ore.
 * **Drag & Drop**: possibilità di trascinare direttamente i file Excel o CSV sui 6 riquadri per caricarli al volo.
 
 ### 📸 Anteprima Schermate (Versione 4.0)
@@ -111,7 +111,7 @@ L'applicazione gestisce in modo conforme alle norme scolastiche i 3 scenari dell
 1. **Selezione Data**: Scegliere la data odierna o di domani dal calendario (il giorno della settimana si aggiorna in automatico).
 2. **Inserimento Assenze**: Selezionare o digitare i docenti assenti (Box Rosso).
 3. **Permessi Brevi**: Inserire i docenti con permesso orario tramite selettore Da/A (Box Verde Acqua).
-4. **Classi Assenti**: Selezionare le classi in gita o stage per liberare i rispettivi docenti (Box Arancione).
+4. **Classi Assenti**: Selezionare le classi in gita, stage o attività parziali (Box Arancione), scegliendo *Tutto* per l'intera giornata oppure le singole ore (es. `3AENO 4 5`) per liberare i rispettivi docenti solo in quelle ore.
 5. **Calcolo**: Cliccare sul pulsante **▶ PROCEDI (Calcola)** (scorciatoia `Ctrl/⌘ + Invio`).
 6. **Verifica & Alternative**: Cliccare su qualsiasi riga per visionare nel pannello laterale i docenti disponibili e applicare eventuali modifiche con un clic.
 7. **Conferma**: Cliccare su **✔ Conferma Prospetto Odierno** per salvare il piano nello storico e consolidare i contatori di equità.

@@ -171,7 +171,7 @@ class TestV4QtAppHeadless:
 
         app = QApplication.instance() or QApplication([])
         win = QtApp()
-        assert win.windowTitle().startswith("Gestione Sostituzioni 4.0")
+        assert win.windowTitle().startswith("Gestione Sostituzioni 4.1")
         win.clear_table()
         assert win.tree.rowCount() == 0
         win.close()
@@ -290,6 +290,116 @@ class TestV4QtAppHeadless:
         assert sit_asc[3].startswith("VERDI")
 
         win.close()
+
+
+class TestV41PartialAbsentClasses:
+    """Verifica il parsing e la gestione delle classi assenti solo per alcune ore (v4.1)."""
+
+    def test_parse_absent_classes_formats(self):
+        from gestione_sostituzioni.utils import parse_absent_classes
+
+        raw = """
+        3AENO
+        4BENO 4 5
+        5CSAL 2-4
+        1ABIENNIO VENDITA 3ª 4ª
+        2B 1, 2B 6
+        """
+        parsed = parse_absent_classes(raw)
+        assert parsed["3AENO"] is None
+        assert parsed["4BENO"] == {4, 5}
+        assert parsed["5CSAL"] == {2, 3, 4}
+        assert parsed["1ABIENNIO VENDITA"] == {3, 4}
+        # 2B normalizzata in 2B o 2BABIENNIO a seconda di normalize_class
+        from gestione_sostituzioni.utils import normalize_class
+        assert parsed[normalize_class("2B")] == {1, 6}
+
+    def test_parse_absent_classes_full_day_overrides_partial(self):
+        from gestione_sostituzioni.utils import parse_absent_classes
+
+        parsed = parse_absent_classes("3AENO 2 3\n3AENO\n")
+        assert parsed["3AENO"] is None
+
+    def test_engine_partial_absent_class_frees_teachers_only_for_those_hours(self):
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+        from gestione_sostituzioni.utils import parse_absent_classes
+
+        dm = DataManager()
+        dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "VERDI", "blocked": []},
+                    2: {"text": "VERDI", "blocked": []},
+                    3: {"text": "VERDI", "blocked": []},
+                }
+            },
+            "4BENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ROSSI", "blocked": []},
+                    2: {"text": "ROSSI", "blocked": []},
+                    3: {"text": "ROSSI", "blocked": []},
+                }
+            },
+        }
+        dm.db_sos = {
+            "BIANCHI": {
+                "_name": "BIANCHI",
+                "LUNEDÌ": {1: "3AENO", 2: "3AENO"}
+            }
+        }
+        dm.db_alt = {
+            "LUNEDÌ": {
+                3: {"3AENO": "NERI"}
+            }
+        }
+
+        engine = SubstitutionEngine(dm)
+        absent_map = parse_absent_classes("3AENO 2 3")
+
+        # ROSSI assente tutto il giorno -> 4BENO scoperta alle ore 1, 2, 3
+        results = engine.find_substitutions("LUNEDÌ", ["ROSSI"], ["ROSSI"], {}, absent_map)
+        by_hour = {r[1]: r for r in results if r[0] == "4BENO"}
+
+        # Ora 1: 3AENO è PRESENTE -> né VERDI né BIANCHI sono liberati -> 4BENO scoperta
+        assert by_hour[1][4] == "scoperta"
+        assert "VERDI" not in engine.last_freed_teachers[1]
+        assert "BIANCHI" not in engine.last_freed_teachers[1]
+
+        # Ora 2: 3AENO è ASSENTE -> VERDI (curricolare) e BIANCHI (sostegno) liberati!
+        assert by_hour[2][4] == "disp_class"
+        assert "VERDI" in by_hour[2][3] or "BIANCHI" in by_hour[2][3]
+        assert "VERDI" in engine.last_freed_teachers[2]
+        assert "BIANCHI" in engine.last_freed_teachers[2]
+
+        # Ora 3: 3AENO è ASSENTE -> VERDI (curricolare) e NERI (alternativa) liberati!
+        assert by_hour[3][4] == "disp_class"
+        assert "VERDI" in engine.last_freed_teachers[3]
+        assert "NERI" in engine.last_freed_teachers[3]
+
+    def test_engine_partial_absent_class_skips_uncovered_only_in_absent_hours(self):
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+        from gestione_sostituzioni.utils import parse_absent_classes
+
+        dm = DataManager()
+        dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "VERDI", "blocked": []},
+                    2: {"text": "VERDI", "blocked": []},
+                    3: {"text": "VERDI", "blocked": []},
+                }
+            }
+        }
+        engine = SubstitutionEngine(dm)
+        absent_map = parse_absent_classes("3AENO 2 3")
+
+        # VERDI assente tutto il giorno: 3AENO è presente solo alla 1ª ora!
+        results = engine.find_substitutions("LUNEDÌ", ["VERDI"], ["VERDI"], {}, absent_map)
+        hours = [r[1] for r in results if r[0] == "3AENO"]
+        assert hours == [1]
+
 
 
 

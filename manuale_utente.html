@@ -264,7 +264,7 @@
     <header class="header">
         <h1>I.P.S.A.R. - I.P.S.E.O.A. Alberghiero Sassari</h1>
         <p>Manuale Utente Ufficiale — Applicazione Gestione Sostituzioni Docenti</p>
-        <div class="version-badge">Versione 4.0 (PySide6) • Aggiornato al 10 Novembre 2026</div>
+        <div class="version-badge">Versione 4.1 (PySide6) • Aggiornato al 15 Dicembre 2026</div>
     </header>
 
     <div class="container">
@@ -281,7 +281,7 @@
                 <li><a href="#menu-interattivo">6. Menu Contestuale (Tasto Destro) e Pannello Alternative</a></li>
                 <li><a href="#esportazione">7. Esportazione (Word, PDF, Excel)</a></li>
                 <li><a href="#database">8. Gestione Database, Storico e Backup</a></li>
-                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.0</a></li>
+                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.1</a></li>
             </ul>
         </nav>
 
@@ -344,7 +344,7 @@
             <ul>
                 <li><strong>Docenti Assenti (Box Rosso):</strong> Inserire l'elenco dei docenti assenti. Si può selezionare il docente dal menu a tendina e cliccare su <em>➕ Aggiungi</em> (oppure premere Invio): il programma inserisce automaticamente il nominativo abbreviato corretto.</li>
                 <li><strong>Permessi Brevi (Box Verde Acqua):</strong> Selezionare il docente dalla tendina e impostare l'intervallo delle ore (es. dalla 1ª alla 3ª ora) tramite i selettori orari, quindi cliccare su <em>➕ Aggiungi Permesso</em>. Il formato generato è <code>COGNOME ORA1 ORA2...</code>.</li>
-                <li><strong>Classi Assenti (Box Arancione):</strong> Selezionare la classe dal menu a tendina (estratto direttamente dall'Orario Generale) e cliccare su <em>➕ Aggiungi</em> per escluderla dall'orario del giorno (es. gite o visite guidate).</li>
+                <li><strong>Classi Assenti (Box Arancione):</strong> Selezionare la classe dal menu a tendina (estratto direttamente dall'Orario Generale) e scegliere nel selettore orario <em>Tutto</em> (intera giornata, es. gite o stage) oppure un intervallo di ore (es. dalla 4ª alla 5ª ora, per assemblee, conferenze o uscite parziali), quindi cliccare su <em>➕ Aggiungi</em>. Il formato supportato è <code>3AENO</code> (tutto il giorno) oppure <code>3AENO 4 5</code> / <code>3AENO 4-6</code> (solo quelle ore): i docenti curricolari, di sostegno e di materia alternativa della classe vengono liberati e resi disponibili per sostituzioni esclusivamente nelle ore indicate.</li>
             </ul>
 
             <h3>C. Barra di Controllo ed Elaborazione</h3>
@@ -524,10 +524,18 @@
             </ul>
         </section>
 
-        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.0 -->
+        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.1 -->
         <section id="novita-v4" class="card" style="border: 2px solid var(--primary); background: #FCFDFE;">
-            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.0 (10 Novembre 2026)</h2>
-            <p>La <strong>Versione 4.0</strong> introduce la nuova architettura con interfaccia grafica moderna <strong>PySide6 (Qt 6)</strong> e un motore di calcolo profondamente potenziato:</p>
+            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.1 (15 Dicembre 2026)</h2>
+            <p>La <strong>Versione 4.1</strong> introduce la gestione granulare delle <strong>classi assenti per singole ore</strong>, completando gli strumenti operativi della generazione v4:</p>
+            <ul>
+                <li><strong>Classi Assenti per Singole Ore (Assenze Parziali):</strong> nel riquadro arancione <em>Classi Assenti (Gite/Stage/Ore)</em> è stato aggiunto il selettore rapido <strong>Ore: Tutto / Da – A</strong>, analogo a quello dei Permessi Brevi. Inserendo ad esempio <code>3AENO 4 5</code> (oppure <code>3AENO 4-6</code>), la classe risulta assente soltanto in quelle ore: i docenti curricolari, di sostegno e di materia alternativa in orario sulla classe vengono liberati automaticamente come <em>DISP. DA CLASSE ASSENTE</em> esclusivamente in quelle ore, mentre nelle restanti ore della giornata la classe resta regolarmente attiva. Il formato senza ore (es. <code>3AENO</code>) continua a valere per l'intera giornata.</li>
+                <li><strong>Ordinamento Dinamico per Intestazione:</strong> un clic su <em>CLASSE</em>, <em>ORA</em>, <em>SITUAZIONE</em> o <em>SOSTITUZIONE</em> riordina l'elenco in modo naturale/alfabetico.</li>
+                <li><strong>Modifica Diretta in Cella ed Export Fedele:</strong> qualsiasi testo personalizzato digitato nella tabella (es. <code>LA CLASSE ESCE ALLE ORE 15,15</code>) si riflette integralmente in Word, PDF, Excel e Storico.</li>
+            </ul>
+
+            <h3>Archivio Novità Versione 4.0 (10 Novembre 2026)</h3>
+            <p>La <strong>Versione 4.0</strong> ha introdotto la nuova architettura con interfaccia grafica moderna <strong>PySide6 (Qt 6)</strong> e un motore di calcolo profondamente potenziato:</p>
             <ul>
                 <li><strong>Interfaccia moderna con Barra Laterale (Sidebar):</strong> navigazione intuitiva suddivisa in 4 aree operative (<em>📅 Oggi</em>, <em>🗂 Orari e Dati</em>, <em>🕘 Storico Prospetti</em>, <em>📊 Statistiche</em>), con design flat e colori nativi su macOS e Windows.</li>
                 <li><strong>Pannello Laterale «Alternative per l'Ora»:</strong> selezionando qualsiasi riga della tabella delle sostituzioni, il pannello destro mostra immediatamente tutte le opzioni di copertura disponibili per quell'ora (compresenze, sostegno, docenti liberati da classi assenti, disposizioni orarie, potenziamento e pagamento) con la motivazione trasparente, permettendo di assegnare qualsiasi alternativa con un solo clic.</li>
@@ -551,7 +559,7 @@
     </div>
 
     <footer class="footer">
-        <p><strong>Gestione Sostituzioni 4.0 (PySide6)</strong> — Software per Istituti Scolastici</p>
+        <p><strong>Gestione Sostituzioni 4.1 (PySide6)</strong> — Software per Istituti Scolastici</p>
         <p>© 2026 Mario Carta • Tutti i diritti riservati</p>
     </footer>
 
