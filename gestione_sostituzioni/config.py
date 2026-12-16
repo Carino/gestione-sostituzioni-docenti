@@ -14,8 +14,8 @@ class Configuration:
     """Configurazione centralizzata dell'applicazione."""
 
     APP_NAME = "Gestione Sostituzioni"
-    APP_VERSION = "4.1"
-    APP_DATE = "15 Dicembre 2026"
+    APP_VERSION = "4.2"
+    APP_DATE = "16 Dicembre 2026"
     APP_AUTHOR = "Mario Carta"
     SCHOOL_NAME = "I.P.S.A.R - I.P.S.E.O.A Alberghiero Sassari"
 

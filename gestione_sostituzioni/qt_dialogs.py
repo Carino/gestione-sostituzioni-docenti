@@ -1,9 +1,9 @@
 """
 gestione_sostituzioni.qt_dialogs
-Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.1:
+Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.2:
 - QtEditorDialog: editor tabellare CSV avanzato con protezione anti-troncamento
-- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.1
-- AboutDialog: finestra informazioni versione 4.1 (15 Dicembre 2026)
+- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.2
+- AboutDialog: finestra informazioni versione 4.2 (16 Dicembre 2026)
 - WordExportModeDialog: selezione modalità esportazione Word (A Colori / B-N)
 - TeacherSelectionDialog: selezione rapida docenti con checkbox per "Applica a Filtro"
 """
@@ -269,15 +269,21 @@ class GuideDialog(QDialog):
         <h3 style="color:#0F172A;">1. Procedura Giornaliera (Sezione «📅 Oggi»)</h3>
         <ol>
             <li><b>Data e Giorno:</b> seleziona la data dal calendario in alto; il giorno della settimana (Lunedì–Sabato) viene impostato automaticamente (ma resta selezionabile anche manualmente).</li>
-            <li><b>Docenti Assenti / Permessi Brevi / Classi Assenti:</b>
+            <li><b>Docenti Assenti / Fuori Sede / Permessi Brevi / Classi Assenti (4 Riquadri):</b>
                 <ul>
-                    <li>Usa il <b>selettore con autocompletamento</b> per cercare il docente per cognome o nome e premi <b>➕ Aggiungi</b> (o Invio).</li>
-                    <li>Per i <b>Permessi Brevi</b>, seleziona le ore con i selettori <i>Da/A</i> e clicca su <b>➕ Aggiungi</b>.</li>
-                    <li>Per le <b>Classi Assenti</b>, scegli <b>Tutto</b> per l'intera giornata oppure seleziona le <b>singole ore</b> (es. <code>3AENO 4 5</code> o <code>3AENO 4-6</code>) per liberare i docenti in orario solo in quelle specifiche ore.</li>
-                    <li>Resta sempre attiva anche la scrittura o il copia-incolla libero nei tre riquadri.</li>
+                    <li><b>Docenti Assenti (Rosso):</b> docenti assenti per l'intera giornata (conteggiati nelle statistiche assenze).</li>
+                    <li><b>Fuori Sede / Missioni (Blu/Indaco):</b> docenti in servizio fuori sede per l'intera giornata (<code>Tutto</code>) o solo per singole ore (es. <code>VERDI 2 3</code> o <code>VERDI 2-4</code>). Le loro classi vengono sostituite, ma le ore <b>non vengono conteggiate come assenze</b> nelle statistiche.</li>
+                    <li><b>Permessi Brevi (Verde Acqua):</b> seleziona le ore con i selettori a tendina <i>Da – A</i> e clicca su <b>➕ Aggiungi</b> (conteggiati nelle statistiche).</li>
+                    <li><b>Classi Assenti (Arancione):</b> scegli <b>Tutto</b> per l'intera giornata oppure le <b>singole ore</b> (es. <code>3AENO 4 5</code>) per liberare i docenti in orario solo in quelle specifiche ore.</li>
+                    <li>Resta sempre attiva anche la scrittura o il copia-incolla libero in tutti e quattro i riquadri.</li>
                 </ul>
             </li>
-            <li><b>Calcolo:</b> clicca su <b>▶ PROCEDI (Calcola)</b> (scorciatoia <code>⌘/Ctrl + Invio</code>).</li>
+            <li><b>Uso del «FILTRO DOCENTE» e Calcolo:</b>
+                <ul>
+                    <li><b>Senza filtro (casella vuota — uso standard):</b> cliccando <b>▶ PROCEDI (Calcola)</b> (<code>⌘/Ctrl + Invio</code>), il programma sostituisce <b>tutti</b> i docenti inseriti nei riquadri <i>Assenti</i>, <i>Fuori Sede</i> e <i>Permessi Brevi</i> (i docenti di sostegno in classe col curricolare non generano righe superflue ma restano bloccati).</li>
+                    <li><b>Con filtro (modalità selettiva tramite ⚡ Filtro):</b> il programma calcola sostituzioni <b>solo</b> per i docenti inseriti nel filtro. Utile per escludere un docente assente già coperto da supplente (non consuma potenziamenti/disposizioni ma resta conteggiato nelle statistiche assenze). <i>Nota: con filtro attivo, ricorda di includere nel filtro anche eventuali docenti in Permesso Breve o Fuori Sede che desideri sostituire.</i></li>
+                </ul>
+            </li>
             <li><b>Ispezione e Modifica Rapida (Pannello Destro):</b> cliccando su una riga della tabella, il pannello laterale destro mostra immediatamente <b>tutti i sostituti alternativi disponibili</b> per quell'ora con la relativa motivazione; basta un clic per applicare un sostituto diverso o segnare l'ora come <i>Coperta manualmente</i>.</li>
             <li><b>Conferma ed Esportazione:</b>
                 <ul>
@@ -287,7 +293,7 @@ class GuideDialog(QDialog):
             </li>
         </ol>
 
-        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.1</h3>
+        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.2</h3>
         <ol>
             <li><b>🟢 Compresenza Curricolare</b> (Riquadro 1 — costo zero, continuità del gruppo classe)</li>
             <li><b>🟣 Compresenza Sostegno</b> (Riquadro 6 — docente di sostegno già assegnato alla classe)</li>
@@ -298,12 +304,12 @@ class GuideDialog(QDialog):
             <li><b>⛔ Classe Scoperta</b> (con annotazione automatica di eventuale <i>Materia Alternativa</i>)</li>
         </ol>
 
-        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.1 ({Configuration.APP_DATE})</h3>
+        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.2 ({Configuration.APP_DATE})</h3>
         <ul>
-            <li><b>Classi Assenti per Singole Ore (Assenze Parziali):</b> nel riquadro arancione <i>Classi Assenti</i> è ora possibile indicare sia l'intera giornata (<code>3AENO</code>) sia singole ore o intervalli (<code>3AENO 4 5</code> oppure <code>3AENO 4-6</code>) tramite il nuovo selettore orario <i>Tutto / Da-A</i>. I docenti curricolari, di sostegno e di materia alternativa della classe vengono liberati e resi disponibili per sostituzioni esclusivamente in quelle ore.</li>
-            <li><b>Modifica Diretta in Cella ed Export Fedele:</b> doppio clic su qualsiasi cella per digitare note libere (es. <i>«LA CLASSE ESCE ALLE ORE 15,15»</i>), riflesse fedelmente in Word, PDF, Excel e Storico.</li>
-            <li><b>Ordinamento Dinamico per Intestazione:</b> un clic su <i>CLASSE</i>, <i>ORA</i>, <i>SITUAZIONE</i> o <i>SOSTITUZIONE</i> riordina istantaneamente la tabella.</li>
-            <li><b>Interfaccia nativa PySide6 (Qt 6), Storico Prospetti e Backup Automatici</b> introdotti dalla v4.0.</li>
+            <li><b>Nuovo 4° Riquadro «FUORI SEDE (Missioni)»:</b> gestione dedicata per i docenti in servizio fuori sede (missioni, accompagnamenti, riunioni esterne, incarichi), sia per l'intera giornata (<code>Tutto</code>) sia per singole ore (es. <code>VERDI 2 3</code> o <code>VERDI 2-4</code>). Le ore vengono coperte dal motore ma <b>non conteggiate come assenze</b> nelle statistiche; i nominativi popolano direttamente la colonna <i>Docenti Fuori Sede</i> in Word, PDF, Excel e Storico Prospetti.</li>
+            <li><b>Interfaccia Simmetrica a 4 Riquadri:</b> tutti i 4 riquadri giornalieri sono perfettamente allineati, di identica larghezza e altezza, con menu a tendina a piena larghezza per docenti/classi e selettori orari ben visibili su riga dedicata.</li>
+            <li><b>Classi Assenti per Singole Ore (v4.1):</b> gestione sia dell'intera giornata (<code>3AENO</code>) sia di singole ore (<code>3AENO 4 5</code>), liberando i docenti solo nelle ore indicate.</li>
+            <li><b>Modifica Diretta in Cella, Ordinamento Dinamico per Colonna, Storico Prospetti e Backup Automatici.</b></li>
         </ul>
         """
 

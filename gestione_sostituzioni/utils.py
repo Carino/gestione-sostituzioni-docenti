@@ -305,3 +305,65 @@ def parse_absent_classes(raw_text: str) -> Dict[str, Optional[Set[int]]]:
                 result[cls_norm] = set(hours)
 
     return result
+
+
+def parse_off_site_teachers(raw_text: str) -> Dict[str, Optional[Set[int]]]:
+    """
+    Analizza il testo dei docenti fuori sede (missioni, incarichi, accompagnamenti),
+    sia per l'intera giornata sia per singole ore o intervalli orari.
+
+    Formati supportati (separati da a capo, virgola o punto e virgola):
+    - "ROSSI"         -> fuori sede tutto il giorno (valore None)
+    - "DE LUCA"       -> fuori sede tutto il giorno (valore None)
+    - "ROSSI 2 3"     -> fuori sede solo alla 2ª e 3ª ora (valore {2, 3})
+    - "ROSSI 2-4"     -> fuori sede dalla 2ª alla 4ª ora (valore {2, 3, 4})
+    - "ROSSI 2ª 3ª"   -> fuori sede alla 2ª e 3ª ora (valore {2, 3})
+
+    Se lo stesso docente compare più volte:
+    - una voce "tutto il giorno" prevale sulle ore parziali;
+    - più voci parziali uniscono i rispettivi insiemi di ore.
+    """
+    result: Dict[str, Optional[Set[int]]] = {}
+    if not raw_text:
+        return result
+
+    for entry in re.split(r'[\n,;]+', raw_text):
+        entry = entry.strip()
+        if len(entry) <= 1:
+            continue
+
+        tokens = entry.split()
+        hours: Set[int] = set()
+
+        while len(tokens) > 1:
+            tok = tokens[-1].strip()
+            m_range = re.match(r'^([1-8])[ª°]?\s*-\s*([1-8])[ª°]?$', tok)
+            if m_range:
+                h1, h2 = int(m_range.group(1)), int(m_range.group(2))
+                if h1 > h2:
+                    h1, h2 = h2, h1
+                hours.update(range(h1, h2 + 1))
+                tokens.pop()
+                continue
+            m_single = re.match(r'^([1-8])[ª°]?$', tok)
+            if m_single:
+                hours.add(int(m_single.group(1)))
+                tokens.pop()
+                continue
+            break
+
+        teacher_raw = " ".join(tokens).strip()
+        slug = to_slug(teacher_raw)
+        if not slug or len(slug) <= 1:
+            continue
+
+        if not hours:
+            result[slug] = None
+        else:
+            if slug in result:
+                if result[slug] is not None:
+                    result[slug].update(hours)
+            else:
+                result[slug] = set(hours)
+
+    return result

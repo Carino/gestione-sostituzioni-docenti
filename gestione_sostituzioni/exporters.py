@@ -60,11 +60,28 @@ def set_docx_cell_shading(cell, color_hex):
         logger.debug(f"Impossibile applicare sfondo cella Word: {e}")
 
 
-def compute_off_site_text(raw_target_input: str, abs_text: str, short_text: str) -> str:
+def compute_off_site_text(raw_target_input: str, abs_text: str, short_text: str,
+                          explicit_off_site_text: str = "") -> str:
     """
-    Calcola l'elenco dei docenti fuori sede (presenti nei target da sostituire
-    ma non in malattia/assenza giornaliera né in permesso breve).
+    Calcola l'elenco dei docenti fuori sede combinando:
+    1. Le voci esplicite inserite nel 4° riquadro 'Docenti Fuori Sede' (anche con singole ore);
+    2. Eventuali docenti indicati solo nel filtro 'Docente' ma non assenti né in permesso breve.
     """
+    entries: List[str] = []
+    explicit_slugs = set()
+
+    if explicit_off_site_text and explicit_off_site_text.strip():
+        for line in re.split(r'[\n,;]+', explicit_off_site_text):
+            cleaned = line.strip()
+            if len(cleaned) > 1:
+                entries.append(cleaned)
+                parts = cleaned.split()
+                while len(parts) > 1 and re.match(r'^([1-8][ª°]?(?:\s*-\s*[1-8][ª°]?)?)$', parts[-1].strip()):
+                    parts.pop()
+                slug = to_slug(" ".join(parts))
+                if slug:
+                    explicit_slugs.add(slug)
+
     ui_targets_set = {to_slug(x) for x in re.split(r'[,;]+', raw_target_input) if len(x.strip()) > 2} if raw_target_input else set()
     stats_targets_set = {to_slug(x) for x in re.split(r'[\n,]+', abs_text) if len(x.strip()) > 2}
     short_leaves_set = set()
@@ -75,8 +92,10 @@ def compute_off_site_text(raw_target_input: str, abs_text: str, short_text: str)
                 s_slug = to_slug(parts[0])
                 if s_slug:
                     short_leaves_set.add(s_slug)
-    off_site_set = ui_targets_set - stats_targets_set - short_leaves_set
-    return ", ".join(sorted(off_site_set))
+
+    extra_off_site = sorted(ui_targets_set - stats_targets_set - short_leaves_set - explicit_slugs)
+    entries.extend(extra_off_site)
+    return "\n".join(entries) if explicit_off_site_text.strip() else ", ".join(entries)
 
 
 def export_to_excel(path: str, rows_with_tags: List[Tuple[Tuple[Any, ...], str]],

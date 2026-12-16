@@ -264,7 +264,7 @@
     <header class="header">
         <h1>I.P.S.A.R. - I.P.S.E.O.A. Alberghiero Sassari</h1>
         <p>Manuale Utente Ufficiale — Applicazione Gestione Sostituzioni Docenti</p>
-        <div class="version-badge">Versione 4.1 (PySide6) • Aggiornato al 15 Dicembre 2026</div>
+        <div class="version-badge">Versione 4.2 (PySide6) • Aggiornato al 16 Dicembre 2026</div>
     </header>
 
     <div class="container">
@@ -281,7 +281,7 @@
                 <li><a href="#menu-interattivo">6. Menu Contestuale (Tasto Destro) e Pannello Alternative</a></li>
                 <li><a href="#esportazione">7. Esportazione (Word, PDF, Excel)</a></li>
                 <li><a href="#database">8. Gestione Database, Storico e Backup</a></li>
-                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.1</a></li>
+                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.2</a></li>
             </ul>
         </nav>
 
@@ -339,16 +339,71 @@
                 </div>
             </div>
 
-            <h3>B. Area Inserimento Giornaliero (con Menu a Tendina a Comparsa)</h3>
-            <p>I tre riquadri offrono una <strong>doppia modalità di immissione</strong>: digitazione manuale / copia-incolla libero e pratici <strong>menu a tendina a comparsa</strong> per aggiungere i dati con un clic, eliminando errori di digitazione e conflitti di omonimia:</p>
+            <h3>B. Area Inserimento Giornaliero (4 Riquadri Simmetrici con Menu a Tendina)</h3>
+            <p>I quattro riquadri offrono una <strong>doppia modalità di immissione</strong>: digitazione manuale / copia-incolla libero e pratici <strong>menu a tendina con autocompletamento e selettori orari dedicati</strong> per aggiungere i dati con un clic, eliminando errori di digitazione e conflitti di omonimia:</p>
             <ul>
-                <li><strong>Docenti Assenti (Box Rosso):</strong> Inserire l'elenco dei docenti assenti. Si può selezionare il docente dal menu a tendina e cliccare su <em>➕ Aggiungi</em> (oppure premere Invio): il programma inserisce automaticamente il nominativo abbreviato corretto.</li>
-                <li><strong>Permessi Brevi (Box Verde Acqua):</strong> Selezionare il docente dalla tendina e impostare l'intervallo delle ore (es. dalla 1ª alla 3ª ora) tramite i selettori orari, quindi cliccare su <em>➕ Aggiungi Permesso</em>. Il formato generato è <code>COGNOME ORA1 ORA2...</code>.</li>
+                <li><strong>Docenti Assenti (Box Rosso):</strong> Inserire l'elenco dei docenti assenti per l'intera giornata. Si può selezionare il docente dal menu a tendina e cliccare su <em>➕ Aggiungi</em>: il programma inserisce automaticamente il nominativo corretto e lo conteggia nelle statistiche delle assenze.</li>
+                <li><strong>Docenti Fuori Sede / Missioni (Box Blu/Indaco):</strong> Dedicato ai docenti <strong>non assenti ma fuori sede scolastica</strong> per missioni, accompagnamenti, riunioni esterne o incarichi. È possibile scegliere <em>Tutto</em> (intera giornata) oppure un intervallo di ore tramite i selettori <em>Ore: Da – A</em> (es. <code>VERDI 2 3</code> oppure <code>VERDI 2-4</code>). Le classi del docente vengono messe in sostituzione solo nelle ore indicate, il docente non è proposto come sostituto in quelle ore, i nominativi compaiono nella colonna <em>Docenti Fuori Sede</em> di Word/PDF/Excel, e le sue ore <strong>non vengono conteggiate nelle statistiche delle assenze</strong>.</li>
+                <li><strong>Permessi Brevi (Box Verde Acqua):</strong> Selezionare il docente dalla tendina e impostare l'intervallo delle ore (es. dalla 1ª alla 3ª ora) tramite i selettori orari, quindi cliccare su <em>➕ Aggiungi</em>. Il formato generato è <code>COGNOME ORA1 ORA2...</code> (conteggiato nelle statistiche).</li>
                 <li><strong>Classi Assenti (Box Arancione):</strong> Selezionare la classe dal menu a tendina (estratto direttamente dall'Orario Generale) e scegliere nel selettore orario <em>Tutto</em> (intera giornata, es. gite o stage) oppure un intervallo di ore (es. dalla 4ª alla 5ª ora, per assemblee, conferenze o uscite parziali), quindi cliccare su <em>➕ Aggiungi</em>. Il formato supportato è <code>3AENO</code> (tutto il giorno) oppure <code>3AENO 4 5</code> / <code>3AENO 4-6</code> (solo quelle ore): i docenti curricolari, di sostegno e di materia alternativa della classe vengono liberati e resi disponibili per sostituzioni esclusivamente nelle ore indicate.</li>
             </ul>
 
-            <h3>C. Barra di Controllo ed Elaborazione</h3>
-            <p>Contiene la selezione del <strong>Giorno</strong>, il campo opzionale <strong>Docente da Sostituire</strong> per filtrare una specifica richiesta, il pulsante verde <strong>PROCEDI</strong> e il pulsante rosso <strong>SVUOTA</strong>.</p>
+            <h3>C. Barra di Controllo e Uso Specifico del «FILTRO DOCENTE»</h3>
+            <p>La barra superiore contiene la selezione di <strong>Data</strong> e <strong>Giorno</strong>, il campo <strong>FILTRO DOCENTE</strong>, il pulsante verde <strong>▶ PROCEDI (Calcola)</strong> e il pulsante rosso <strong>Svuota Tabella</strong>.</p>
+            <p>Il campo <strong>FILTRO DOCENTE</strong> funziona in <strong>due modalità distinte</strong> a seconda che venga lasciato vuoto oppure compilato (manualmente o tramite il pulsante <em>⚡ Filtro</em> dei riquadri):</p>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 24%;">Modalità</th>
+                        <th style="width: 38%;">Cosa succede nel calcolo delle sostituzioni</th>
+                        <th style="width: 38%;">Statistiche Assenze e Risorse</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>🔓 SENZA uso del Filtro<br>(casella lasciata VUOTA)</strong><br><em>Modalità standard (più rapida)</em></td>
+                        <td>
+                            Il programma calcola e mostra in tabella le sostituzioni per <strong>tutti</strong> i docenti inseriti nei riquadri:
+                            <ul>
+                                <li><strong>Docenti Assenti</strong> (tutto il giorno);</li>
+                                <li><strong>Fuori Sede / Missioni</strong> (tutto il giorno o solo nelle ore indicate);</li>
+                                <li><strong>Permessi Brevi</strong> (solo nelle ore indicate).</li>
+                            </ul>
+                            I <strong>docenti di sostegno</strong> assenti in classe con il curricolare non generano righe scoperte in tabella, ma vengono comunque bloccati come non disponibili per altre sostituzioni.
+                        </td>
+                        <td>
+                            <ul>
+                                <li><strong>Docenti Assenti</strong> e <strong>Permessi Brevi</strong>: conteggiati regolarmente nelle statistiche delle assenze.</li>
+                                <li><strong>Fuori Sede (Missioni)</strong>: <strong>non</strong> conteggiati nelle statistiche delle assenze (sono in servizio).</li>
+                            </ul>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td><strong>🎯 CON uso del Filtro<br>(casella COMPILATA)</strong><br><em>Modalità selettiva</em></td>
+                        <td>
+                            Il programma calcola e mostra in tabella le sostituzioni <strong>esclusivamente</strong> per i docenti elencati dentro <code>FILTRO DOCENTE</code>.<br><br>
+                            <strong>Esempio pratico:</strong> se la docente <em>Bassu</em> è in malattia (box rosso) ma ha già una <strong>supplente nominata</strong>, basta cliccare su <em>⚡ Filtro</em> nel box rosso e <strong>togliere la spunta a Bassu</strong>.<br><br>
+                            <strong>⚠️ Attenzione:</strong> quando il filtro è attivo, se desideri sostituire anche docenti in <em>Permesso Breve</em> o <em>Fuori Sede (Missioni)</em>, ricordati di inviare al filtro (con <em>⚡ Filtro</em>) <strong>anche loro</strong>; altrimenti, non essendo nel filtro, non verranno calcolati né mostrati in tabella.
+                        </td>
+                        <td>
+                            <ul>
+                                <li>I docenti assenti <strong>esclusi dal filtro</strong> (es. <em>Bassu</em> con supplente) <strong>non consumano</strong> alcun docente di potenziamento, disposizione o pagamento (tutte le risorse restano libere per gli altri colleghi).</li>
+                                <li>Restano comunque <strong>bloccati</strong> (non vengono proposti come sostituti per altri).</li>
+                                <li>Le loro ore di lezione del giorno vengono <strong>ugualmente conteggiate nelle statistiche delle assenze</strong>.</li>
+                            </ul>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="alert-box">
+                <strong>💡 Regola rapida d'uso:</strong>
+                <ul>
+                    <li><strong>Vuoi sostituire tutti</strong> gli assenti, i fuori sede e i permessi brevi? → <strong>Lascia <code>FILTRO DOCENTE</code> vuoto</strong> e premi <em>PROCEDI</em>.</li>
+                    <li><strong>Vuoi escludere uno o più docenti curricolari</strong> (es. coperti da supplente esterno)? → Usa <strong>⚡ Filtro</strong> sui riquadri interessati e spunta <strong>tutti e soli</strong> i docenti da sostituire (includendo eventuali <em>Fuori Sede</em> e <em>Permessi Brevi</em> da coprire).</li>
+                </ul>
+            </div>
         </section>
 
         <!-- SEZIONE 3 -->
@@ -524,9 +579,17 @@
             </ul>
         </section>
 
-        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.1 -->
+        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.2 -->
         <section id="novita-v4" class="card" style="border: 2px solid var(--primary); background: #FCFDFE;">
-            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.1 (15 Dicembre 2026)</h2>
+            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.2 (16 Dicembre 2026)</h2>
+            <p>La <strong>Versione 4.2</strong> introduce il <strong>4° riquadro operativo per i Docenti Fuori Sede (Missioni/Incarichi)</strong> e perfeziona la simmetria e l'ergonomia dell'interfaccia grafica:</p>
+            <ul>
+                <li><strong>Nuovo 4° Riquadro «FUORI SEDE (Missioni)»:</strong> consente di gestire separatamente i docenti in servizio fuori sede per missioni, accompagnamenti o incarichi, sia per l'intera giornata (<code>Tutto</code>) sia per singole ore o intervalli (es. <code>VERDI 2 3</code> o <code>VERDI 2-4</code>). Le classi del docente vengono regolarmente coperte in quelle ore, i nominativi popolano la colonna <em>Docenti Fuori Sede</em> in Word, PDF, Excel e Storico Prospetti, ma le ore <strong>non vengono conteggiate nelle statistiche delle assenze</strong>.</li>
+                <li><strong>Layout Simmetrico e Allineato a 4 Riquadri:</strong> tutti e 4 i riquadri giornalieri hanno identica larghezza, altezza e struttura a due righe di controllo (tendina docente/classe a piena larghezza + riga dedicata con selettori orari ben visibili e tasto <em>➕ Aggiungi</em>).</li>
+                <li><strong>Persistenza nello Storico Prospetti:</strong> anche l'elenco dei docenti fuori sede viene salvato e ricaricato automaticamente dallo Storico giornaliero.</li>
+            </ul>
+
+            <h3>Archivio Novità Versione 4.1 (15 Dicembre 2026)</h3>
             <p>La <strong>Versione 4.1</strong> introduce la gestione granulare delle <strong>classi assenti per singole ore</strong>, completando gli strumenti operativi della generazione v4:</p>
             <ul>
                 <li><strong>Classi Assenti per Singole Ore (Assenze Parziali):</strong> nel riquadro arancione <em>Classi Assenti (Gite/Stage/Ore)</em> è stato aggiunto il selettore rapido <strong>Ore: Tutto / Da – A</strong>, analogo a quello dei Permessi Brevi. Inserendo ad esempio <code>3AENO 4 5</code> (oppure <code>3AENO 4-6</code>), la classe risulta assente soltanto in quelle ore: i docenti curricolari, di sostegno e di materia alternativa in orario sulla classe vengono liberati automaticamente come <em>DISP. DA CLASSE ASSENTE</em> esclusivamente in quelle ore, mentre nelle restanti ore della giornata la classe resta regolarmente attiva. Il formato senza ore (es. <code>3AENO</code>) continua a valere per l'intera giornata.</li>
@@ -559,7 +622,7 @@
     </div>
 
     <footer class="footer">
-        <p><strong>Gestione Sostituzioni 4.1 (PySide6)</strong> — Software per Istituti Scolastici</p>
+        <p><strong>Gestione Sostituzioni 4.2 (PySide6)</strong> — Software per Istituti Scolastici</p>
         <p>© 2026 Mario Carta • Tutti i diritti riservati</p>
     </footer>
 

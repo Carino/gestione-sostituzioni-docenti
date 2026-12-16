@@ -1,6 +1,6 @@
 """
 gestione_sostituzioni.qt_app
-Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.1.
+Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.2.
 Organizzata con sidebar di navigazione, percorso giornaliero guidato,
 pannello laterale interattivo delle alternative, archivio storico e statistiche.
 """
@@ -19,14 +19,14 @@ from PySide6.QtWidgets import (
     QGridLayout, QStackedWidget, QPushButton, QLabel, QLineEdit,
     QTextEdit, QComboBox, QDateEdit, QTableWidget, QTableWidgetItem,
     QHeaderView, QFrame, QSplitter, QScrollArea, QMenu, QMessageBox,
-    QFileDialog, QButtonGroup, QAbstractItemView, QCompleter, QInputDialog
+    QFileDialog, QButtonGroup, QAbstractItemView, QCompleter, QInputDialog, QSizePolicy
 )
 
 from .config import Configuration
 from .data_manager import DataManager
 from .database import DatabaseHandler
 from .engine import SubstitutionEngine
-from .utils import to_slug, normalize_class, get_hour, parse_absent_classes
+from .utils import to_slug, normalize_class, get_hour, parse_absent_classes, parse_off_site_teachers
 from .exporters import (
     export_to_excel, export_to_word, generate_print_preview_html,
     generate_stats_html, open_html_in_browser, compute_off_site_text,
@@ -341,7 +341,7 @@ class DropFileBox(QFrame):
 
 
 class QtApp(QMainWindow):
-    """Finestra principale dell'applicazione Gestione Sostituzioni v4.1."""
+    """Finestra principale dell'applicazione Gestione Sostituzioni v4.2."""
 
     def __init__(self):
         super().__init__()
@@ -573,30 +573,44 @@ class QtApp(QMainWindow):
 
         layout.addWidget(top_bar)
 
-        # Tre Riquadri Immissione Giornaliera (Assenti, Permessi Brevi, Classi Assenti)
-        inputs_frame = QHBoxLayout()
-        inputs_frame.setSpacing(10)
+        # Quattro Riquadri Immissione Giornaliera perfettamente allineati e simmetrici
+        inputs_grid = QGridLayout()
+        inputs_grid.setContentsMargins(0, 0, 0, 0)
+        inputs_grid.setHorizontalSpacing(10)
+        inputs_grid.setVerticalSpacing(0)
 
         # 1. Docenti Assenti
         box_abs, self.txt_absent, self.cb_absent = self._create_input_box(
-            "DOCENTI ASSENTI", "#DC2626", mode="teacher"
+            "DOCENTI ASSENTI", "#DC2626", mode="teacher",
+            hint="Es: ROSSI, BIANCHI (conta in statistiche)"
         )
-        inputs_frame.addWidget(box_abs, 1)
+        inputs_grid.addWidget(box_abs, 0, 0)
 
-        # 2. Permessi Brevi
+        # 2. Docenti Fuori Sede (Missioni / Incarichi)
+        box_off, self.txt_off_site, self.cb_off_site = self._create_input_box(
+            "FUORI SEDE (Missioni)", "#4F46E5", mode="off_site",
+            hint="Es: VERDI o VERDI 2 3 (non conta assenza)"
+        )
+        inputs_grid.addWidget(box_off, 0, 1)
+
+        # 3. Permessi Brevi
         box_short, self.txt_short_leave, self.cb_short = self._create_input_box(
-            "PERMESSI BREVI", "#0D9488", mode="short_leave", hint="Formato: ROSSI 1 2"
+            "PERMESSI BREVI", "#0D9488", mode="short_leave",
+            hint="Es: ROSSI 1 2 (conta in statistiche)"
         )
-        inputs_frame.addWidget(box_short, 1)
+        inputs_grid.addWidget(box_short, 0, 2)
 
-        # 3. Classi Assenti
+        # 4. Classi Assenti
         box_cls, self.txt_classes_absent, self.cb_classes = self._create_input_box(
-            "CLASSI ASSENTI (Gite/Stage/Ore)", "#D97706", mode="class",
-            hint="Formato: 3AENO (tutto il giorno) oppure 3AENO 4 5 (solo ore 4 e 5)"
+            "CLASSI ASSENTI", "#D97706", mode="class",
+            hint="Es: 3AENO o 3AENO 4 5 (libera docenti)"
         )
-        inputs_frame.addWidget(box_cls, 1)
+        inputs_grid.addWidget(box_cls, 0, 3)
 
-        layout.addLayout(inputs_frame)
+        for col_i in range(4):
+            inputs_grid.setColumnStretch(col_i, 1)
+
+        layout.addLayout(inputs_grid)
 
         # Barra di stato contatori + ricerca veloce nella tabella
         mid_bar = QHBoxLayout()
@@ -703,9 +717,11 @@ class QtApp(QMainWindow):
 
     def _create_input_box(self, title: str, color_hex: str, mode: str = "teacher", hint: str = "") -> Tuple[QFrame, QTextEdit, QComboBox]:
         box = QFrame()
-        box.setProperty("class", "CardFrame")
+        box.setObjectName(f"InputCard_{mode}")
+        box.setMinimumWidth(260)
+        box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         box.setStyleSheet(f"""
-            QFrame {{
+            QFrame#InputCard_{mode} {{
                 background-color: #FFFFFF;
                 border: 1px solid #CBD5E1;
                 border-top: 4px solid {color_hex};
@@ -716,102 +732,172 @@ class QtApp(QMainWindow):
         l.setContentsMargins(10, 8, 10, 8)
         l.setSpacing(6)
 
-        hdr = QHBoxLayout()
+        # Riga intestazione con altezza uniforme su tutti e 4 i riquadri
+        hdr_widget = QWidget()
+        hdr_widget.setFixedHeight(26)
+        hdr = QHBoxLayout(hdr_widget)
+        hdr.setContentsMargins(0, 0, 0, 0)
+        hdr.setSpacing(4)
+
         lbl_t = QLabel(title)
-        lbl_t.setStyleSheet(f"font-weight: 800; font-size: 12px; color: {color_hex};")
+        lbl_t.setStyleSheet(f"font-weight: 800; font-size: 11.5px; color: {color_hex}; border: none; background: transparent;")
         hdr.addWidget(lbl_t)
         hdr.addStretch()
 
-        if mode in ("teacher", "short_leave"):
-            btn_apply = QPushButton("⚡ Applica a Filtro")
+        if mode in ("teacher", "off_site", "short_leave"):
+            btn_apply = QPushButton("⚡ Filtro")
             btn_apply.setObjectName("SecondaryBtn")
-            btn_apply.setStyleSheet("padding: 2px 8px; font-size: 11px;")
-            btn_apply.setToolTip("Invia i docenti selezionati alla casella 'Docenti da Sostituire'")
+            btn_apply.setCursor(Qt.PointingHandCursor)
+            btn_apply.setFixedHeight(24)
+            btn_apply.setStyleSheet("padding: 1px 8px; font-size: 11px;")
+            btn_apply.setToolTip("Invia i docenti selezionati alla casella 'FILTRO DOCENTE'")
             if mode == "teacher":
                 btn_apply.clicked.connect(self._apply_absent_to_filter)
+            elif mode == "off_site":
+                btn_apply.clicked.connect(self._apply_off_site_to_filter)
             else:
                 btn_apply.clicked.connect(self._apply_short_to_filter)
             hdr.addWidget(btn_apply)
 
-        l.addLayout(hdr)
+        l.addWidget(hdr_widget)
 
+        # Area testo uniforme su tutti e 4 i riquadri
         txt = QTextEdit()
         txt.setFont(QFont("Monospace", 12))
-        txt.setStyleSheet("background-color: #F8FAFC; border: 1px solid #E2E8F0; font-weight: bold;")
-        l.addWidget(txt, 1)
+        txt.setFixedHeight(92)
+        txt.setStyleSheet("background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; font-weight: bold;")
+        l.addWidget(txt)
 
-        # Barra di aggiunta rapida
-        quick_row = QHBoxLayout()
-        quick_row.setSpacing(4)
-
+        # Riga controlli 1: Menu a tendina Docente / Classe a piena larghezza
         cb = QComboBox()
         cb.setEditable(True)
         cb.setInsertPolicy(QComboBox.NoInsert)
-        quick_row.addWidget(cb, 1)
+        cb.setFixedHeight(30)
+        if cb.lineEdit():
+            cb.lineEdit().setPlaceholderText("Seleziona classe..." if mode == "class" else "Seleziona docente...")
+        l.addWidget(cb)
+
+        # Riga controlli 2: Selettore Ore a tendina (ben visibile e comodo) + Pulsante Aggiungi
+        action_row_widget = QWidget()
+        action_row_widget.setFixedHeight(32)
+        quick_row = QHBoxLayout(action_row_widget)
+        quick_row.setContentsMargins(0, 0, 0, 0)
+        quick_row.setSpacing(5)
+
+        hour_combo_style = """
+            QComboBox {
+                padding: 2px 6px;
+                font-size: 12px;
+                font-weight: 600;
+                border: 1px solid #CBD5E1;
+                border-radius: 5px;
+                background-color: #FFFFFF;
+            }
+            QComboBox:disabled {
+                background-color: #F1F5F9;
+                color: #94A3B8;
+            }
+        """
 
         if mode == "short_leave":
-            # Selettore ore Da - A
             lbl_da = QLabel("Ore:")
-            lbl_da.setStyleSheet("font-size: 11px; font-weight: 600;")
+            lbl_da.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #334155; border: none;")
             quick_row.addWidget(lbl_da)
+
             cb_from = QComboBox()
             cb_from.addItems([f"{h}ª" for h in range(1, 9)])
-            cb_from.setFixedWidth(56)
+            cb_from.setFixedSize(58, 28)
+            cb_from.setStyleSheet(hour_combo_style)
+            cb_from.setToolTip("Ora di inizio permesso")
             quick_row.addWidget(cb_from)
+
+            lbl_sep = QLabel("–")
+            lbl_sep.setStyleSheet("font-size: 12px; font-weight: 700; color: #64748B; border: none;")
+            quick_row.addWidget(lbl_sep)
 
             cb_to = QComboBox()
             cb_to.addItems([f"{h}ª" for h in range(1, 9)])
-            cb_to.setFixedWidth(56)
+            cb_to.setFixedSize(58, 28)
+            cb_to.setStyleSheet(hour_combo_style)
+            cb_to.setToolTip("Ora di fine permesso")
             quick_row.addWidget(cb_to)
+
+            cb_from.currentIndexChanged.connect(lambda idx, _to=cb_to: _to.setCurrentIndex(max(idx, _to.currentIndex())))
+
+            quick_row.addStretch()
 
             btn_add = QPushButton("➕ Aggiungi")
             btn_add.setObjectName("SecondaryBtn")
+            btn_add.setCursor(Qt.PointingHandCursor)
+            btn_add.setFixedHeight(28)
             btn_add.clicked.connect(lambda: self._add_quick_short_leave(txt, cb, cb_from, cb_to))
             quick_row.addWidget(btn_add)
-        elif mode == "class":
-            # Selettore ore opzionale (Tutto il giorno oppure Da - A ora)
+
+        elif mode in ("off_site", "class"):
             lbl_da = QLabel("Ore:")
-            lbl_da.setStyleSheet("font-size: 11px; font-weight: 600;")
+            lbl_da.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #334155; border: none;")
             quick_row.addWidget(lbl_da)
 
             cb_from = QComboBox()
             cb_from.addItems(["Tutto"] + [f"{h}ª" for h in range(1, 9)])
-            cb_from.setFixedWidth(68)
-            cb_from.setToolTip("Seleziona 'Tutto' per l'intera giornata oppure l'ora di inizio assenza")
+            cb_from.setFixedSize(72, 28)
+            cb_from.setStyleSheet(hour_combo_style)
+            cb_from.setToolTip("Seleziona 'Tutto' per l'intera giornata oppure l'ora di inizio")
             quick_row.addWidget(cb_from)
+
+            lbl_sep = QLabel("–")
+            lbl_sep.setStyleSheet("font-size: 12px; font-weight: 700; color: #64748B; border: none;")
+            quick_row.addWidget(lbl_sep)
 
             cb_to = QComboBox()
             cb_to.addItems([f"{h}ª" for h in range(1, 9)])
-            cb_to.setFixedWidth(54)
+            cb_to.setFixedSize(56, 28)
+            cb_to.setStyleSheet(hour_combo_style)
             cb_to.setEnabled(False)
-            cb_to.setToolTip("Ora di fine assenza della classe")
+            cb_to.setToolTip("Ora di fine")
             quick_row.addWidget(cb_to)
 
-            def _on_cls_from_changed(idx, _to=cb_to):
+            def _on_opt_from_changed(idx, _to=cb_to):
                 if idx == 0:
                     _to.setEnabled(False)
                 else:
                     _to.setEnabled(True)
                     _to.setCurrentIndex(idx - 1)
 
-            cb_from.currentIndexChanged.connect(_on_cls_from_changed)
+            cb_from.currentIndexChanged.connect(_on_opt_from_changed)
+
+            quick_row.addStretch()
 
             btn_add = QPushButton("➕ Aggiungi")
             btn_add.setObjectName("SecondaryBtn")
-            btn_add.clicked.connect(lambda: self._add_quick_class(txt, cb, cb_from, cb_to))
+            btn_add.setCursor(Qt.PointingHandCursor)
+            btn_add.setFixedHeight(28)
+            if mode == "off_site":
+                btn_add.clicked.connect(lambda: self._add_quick_off_site(txt, cb, cb_from, cb_to))
+            else:
+                btn_add.clicked.connect(lambda: self._add_quick_class(txt, cb, cb_from, cb_to))
             quick_row.addWidget(btn_add)
+
         else:
+            lbl_all_day = QLabel("Intera giornata")
+            lbl_all_day.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748B; border: none;")
+            quick_row.addWidget(lbl_all_day)
+            quick_row.addStretch()
+
             btn_add = QPushButton("➕ Aggiungi")
             btn_add.setObjectName("SecondaryBtn")
+            btn_add.setCursor(Qt.PointingHandCursor)
+            btn_add.setFixedHeight(28)
             btn_add.clicked.connect(lambda: self._add_quick_teacher(txt, cb))
             quick_row.addWidget(btn_add)
 
-        l.addLayout(quick_row)
+        l.addWidget(action_row_widget)
 
-        if hint:
-            lbl_h = QLabel(hint)
-            lbl_h.setStyleSheet("color: #64748B; font-size: 10.5px;")
-            l.addWidget(lbl_h)
+        # Riga suggerimento uniforme su tutti e 4 i riquadri
+        lbl_h = QLabel(hint or " ")
+        lbl_h.setFixedHeight(16)
+        lbl_h.setStyleSheet("color: #64748B; font-size: 10.5px; border: none; background: transparent;")
+        l.addWidget(lbl_h)
 
         return box, txt, cb
 
@@ -1185,6 +1271,9 @@ class QtApp(QMainWindow):
         self.cb_absent.clear()
         self.cb_absent.addItems([""] + t_list)
 
+        self.cb_off_site.clear()
+        self.cb_off_site.addItems([""] + t_list)
+
         self.cb_short.clear()
         self.cb_short.addItems([""] + t_list)
 
@@ -1195,6 +1284,7 @@ class QtApp(QMainWindow):
         comp_t = QCompleter(t_list, self)
         comp_t.setCaseSensitivity(Qt.CaseInsensitive)
         self.cb_absent.setCompleter(comp_t)
+        self.cb_off_site.setCompleter(comp_t)
         self.cb_short.setCompleter(comp_t)
 
         comp_c = QCompleter(classes, self)
@@ -1232,6 +1322,30 @@ class QtApp(QMainWindow):
         txt.setPlainText("\n".join(lines) + "\n")
         cb.setCurrentIndex(0)
 
+    def _add_quick_off_site(self, txt: QTextEdit, cb: QComboBox,
+                            cb_from: Optional[QComboBox] = None, cb_to: Optional[QComboBox] = None):
+        sel = cb.currentText().strip()
+        if not sel:
+            return
+        val = self.teacher_abbr_map.get(sel, sel.split('(')[0].strip())
+        entry = val
+        if cb_from is not None and cb_from.currentIndex() > 0:
+            h_start = int(cb_from.currentText().replace("ª", ""))
+            h_end = int(cb_to.currentText().replace("ª", "")) if cb_to is not None else h_start
+            if h_start > h_end:
+                h_start, h_end = h_end, h_start
+            hours_str = " ".join(str(h) for h in range(h_start, h_end + 1))
+            entry = f"{val} {hours_str}"
+
+        curr = txt.toPlainText().strip()
+        lines = [x.strip() for x in curr.splitlines() if x.strip()]
+        if entry not in lines:
+            lines.append(entry)
+            txt.setPlainText("\n".join(lines) + "\n")
+        cb.setCurrentIndex(0)
+        if cb_from is not None:
+            cb_from.setCurrentIndex(0)
+
     def _add_quick_class(self, txt: QTextEdit, cb: QComboBox,
                          cb_from: Optional[QComboBox] = None, cb_to: Optional[QComboBox] = None):
         sel = cb.currentText().strip()
@@ -1262,6 +1376,33 @@ class QtApp(QMainWindow):
             return QMessageBox.warning(self, "Attenzione", "Nessun docente presente nell'elenco degli assenti.")
         unique_t = [(t, t) for t in dict.fromkeys(teachers)]
         dlg = TeacherSelectionDialog(self, "Seleziona Assenti da Inviare al Filtro", unique_t)
+        if dlg.exec():
+            selected = dlg.selected_teachers
+            if selected:
+                existing = [x.strip() for x in re.split(r'[,;]+', self.entry_teacher.text()) if x.strip()]
+                for s in selected:
+                    if s not in existing:
+                        existing.append(s)
+                self.entry_teacher.setText(", ".join(existing))
+
+    def _apply_off_site_to_filter(self):
+        curr = self.txt_off_site.toPlainText().strip()
+        parsed = []
+        for entry in re.split(r'[\n,;]+', curr):
+            entry = entry.strip()
+            if len(entry) <= 1:
+                continue
+            tokens = entry.split()
+            hrs = []
+            while len(tokens) > 1 and re.match(r'^([1-8][ª°]?(?:\s*-\s*[1-8][ª°]?)?)$', tokens[-1].strip()):
+                hrs.insert(0, tokens.pop().strip())
+            t = " ".join(tokens).upper()
+            if t:
+                label = f"{t} (ore: {' '.join(hrs)})" if hrs else f"{t} (tutto il giorno)"
+                parsed.append((t, label))
+        if not parsed:
+            return QMessageBox.warning(self, "Attenzione", "Nessun docente presente nell'elenco dei fuori sede.")
+        dlg = TeacherSelectionDialog(self, "Seleziona Docenti Fuori Sede da Inviare al Filtro", parsed)
         if dlg.exec():
             selected = dlg.selected_teachers
             if selected:
@@ -1313,13 +1454,10 @@ class QtApp(QMainWindow):
         stats_targets_list = [to_slug(x) for x in re.split(r'[\n,]+', raw_bl) if len(x.strip()) > 1]
         stats_targets_set = set(stats_targets_list)
 
-        processing_targets = list(ui_targets_set.union(stats_targets_set))
-        if not processing_targets:
-            return QMessageBox.critical(self, "Errore", "Inserisci almeno un docente (assente o da sostituire).")
+        raw_off_site = self.txt_off_site.toPlainText().strip()
+        off_site_map = parse_off_site_teachers(raw_off_site)
 
-        blacklist = list(stats_targets_list)
-
-        short_leaves_map: Dict[str, List[int]] = {}
+        actual_short_leaves_map: Dict[str, List[int]] = {}
         for line in self.txt_short_leave.toPlainText().splitlines():
             for entry in line.strip().split(','):
                 parts = entry.strip().split()
@@ -1327,10 +1465,37 @@ class QtApp(QMainWindow):
                     s_slug = to_slug(parts[0])
                     hours = [int(p) for p in parts[1:] if p.isdigit()]
                     if s_slug and hours:
-                        short_leaves_map.setdefault(s_slug, []).extend(hours)
+                        actual_short_leaves_map.setdefault(s_slug, []).extend(hours)
 
-        for t in processing_targets:
-            if t not in short_leaves_map and t not in blacklist:
+        all_candidate_targets = list(
+            ui_targets_set
+            .union(stats_targets_set)
+            .union(off_site_map.keys())
+            .union(actual_short_leaves_map.keys())
+        )
+        if not all_candidate_targets:
+            return QMessageBox.critical(self, "Errore", "Inserisci almeno un docente (assente, fuori sede, permesso o da sostituire).")
+
+        # Se FILTRO DOCENTE è compilato, il motore calcola sostituzioni SOLO per i docenti nel filtro,
+        # così i docenti esclusi (es. coperti da supplente) NON consumano potenziamenti/disposizioni!
+        substitution_targets = list(ui_targets_set) if ui_targets_set else all_candidate_targets
+
+        blacklist = list(stats_targets_list)
+        engine_short_leaves: Dict[str, List[int]] = {k: list(v) for k, v in actual_short_leaves_map.items()}
+
+        # Integra i docenti fuori sede nel motore (tutto il giorno -> blacklist; parziali -> engine_short_leaves)
+        for o_slug, o_hrs in off_site_map.items():
+            if o_hrs is None:
+                if o_slug not in blacklist:
+                    blacklist.append(o_slug)
+                engine_short_leaves.pop(o_slug, None)
+            elif o_slug not in blacklist:
+                merged = set(engine_short_leaves.get(o_slug, []))
+                merged.update(o_hrs)
+                engine_short_leaves[o_slug] = sorted(merged)
+
+        for t in all_candidate_targets:
+            if t not in engine_short_leaves and t not in blacklist:
                 blacklist.append(t)
 
         raw_cls = self.txt_classes_absent.toPlainText().strip()
@@ -1340,41 +1505,55 @@ class QtApp(QMainWindow):
         self._sync_historical_engine_usage()
 
         results = self.engine.find_substitutions(
-            day, processing_targets, blacklist, short_leaves_map, absent_classes_map
+            day, substitution_targets, blacklist, engine_short_leaves, absent_classes_map
         )
         results.sort(key=lambda x: (x[0], x[1]))
         self.current_results = results
 
         # Aggiornamento statistiche giornaliere con la data effettiva
+        # I docenti Fuori Sede (missioni/incarichi) sono in servizio e NON contano come assenze!
+        # I docenti Assenti / Permessi Brevi esclusi dal FILTRO (es. coperti da supplente)
+        # vengono comunque conteggiati nelle statistiche assenze senza consumare sostituti!
         target_date_str = self.date_picker.date().toString("yyyy-MM-dd")
         try:
             tot = int(self.entry_total_teachers.text().strip()) if self.entry_total_teachers.text().strip() else self.dm.total_teachers
             self.dm.total_teachers = tot
-            stats_valid_set = stats_targets_set.union(short_leaves_map.keys())
-            new_details = {}
+            new_details: Dict[str, int] = {}
+            counted_in_results: set = set()
             for r in results:
                 if len(r) >= 6:
+                    h_row = int(r[1])
                     for ts in str(r[5]).split(','):
-                        if ts and ts in stats_valid_set:
+                        if not ts:
+                            continue
+                        is_abs_full = ts in stats_targets_set
+                        is_abs_short = ts in actual_short_leaves_map and h_row in actual_short_leaves_map[ts]
+                        if is_abs_full or is_abs_short:
                             new_details[ts] = new_details.get(ts, 0) + 1
+                            counted_in_results.add(ts)
+
+            # Conta le ore di assenza anche per i docenti assenti esclusi dal FILTRO DOCENTE (es. con supplente)
+            for ts in stats_targets_set:
+                if ts not in substitution_targets and ts not in counted_in_results:
+                    hrs_cnt = self.engine.count_teacher_scheduled_hours(day, ts, absent_classes_map)
+                    if hrs_cnt > 0:
+                        new_details[ts] = hrs_cnt
+            for ts, s_hrs in actual_short_leaves_map.items():
+                if ts not in stats_targets_set and ts not in substitution_targets and ts not in counted_in_results:
+                    hrs_cnt = self.engine.count_teacher_scheduled_hours(day, ts, absent_classes_map, only_hours=s_hrs)
+                    if hrs_cnt > 0:
+                        new_details[ts] = hrs_cnt
+
             if new_details:
                 self.db.accumulate_daily_stats(new_details, tot, target_date=target_date_str)
                 self.update_stats_display()
         except Exception as e:
             logger.error(f"Errore aggiornamento statistiche giornaliere: {e}")
 
-        # Popolamento Tabella UI
-        show_all = len(ui_targets_set) == 0
-        filtered_results = []
-        for r in results:
-            if len(r) >= 6:
-                t_slugs = str(r[5]).split(',')
-                if show_all or any(ts in ui_targets_set for ts in t_slugs):
-                    filtered_results.append(r)
+        # Popolamento Tabella UI (i risultati sono già calcolati esattamente sui substitution_targets)
+        self._populate_table(results)
 
-        self._populate_table(filtered_results)
-
-        if not filtered_results:
+        if not results:
             QMessageBox.information(self, "Esito", "Nessuna classe scoperta o sostituzione richiesta per i criteri indicati.")
 
     def _populate_table(self, rows_to_display: List[Tuple[Any, ...]]):
@@ -1831,6 +2010,7 @@ class QtApp(QMainWindow):
         date_str = self.date_picker.date().toString("yyyy-MM-dd")
         day_name = self.combo_day.currentText()
         abs_text = self.txt_absent.toPlainText().strip()
+        off_site_text = self.txt_off_site.toPlainText().strip()
         short_text = self.txt_short_leave.toPlainText().strip()
         cls_text = self.txt_classes_absent.toPlainText().strip()
 
@@ -1863,7 +2043,7 @@ class QtApp(QMainWindow):
 
             rows_to_save.append((c0, h_int, c2, c3, tag, slug))
 
-        self.db.save_confirmed_plan(date_str, day_name, abs_text, short_text, cls_text, rows_to_save)
+        self.db.save_confirmed_plan(date_str, day_name, abs_text, short_text, cls_text, rows_to_save, off_site_text=off_site_text)
         self._sync_historical_engine_usage()
         QMessageBox.information(
             self, "Prospetto Confermato",
@@ -1914,6 +2094,7 @@ class QtApp(QMainWindow):
                 self.date_picker.setDate(qd)
             self.combo_day.setCurrentText(p.get('day_name', ''))
             self.txt_absent.setPlainText(p.get('absent_text', ''))
+            self.txt_off_site.setPlainText(p.get('off_site_text', ''))
             self.txt_short_leave.setPlainText(p.get('short_text', ''))
             self.txt_classes_absent.setPlainText(p.get('classes_text', ''))
 
@@ -1973,19 +2154,11 @@ class QtApp(QMainWindow):
             rows_data.append((vals, tag))
 
         abs_txt = self.txt_absent.toPlainText().strip()
+        explicit_off_site_txt = self.txt_off_site.toPlainText().strip()
         short_txt = self.txt_short_leave.toPlainText().strip()
         cls_txt = self.txt_classes_absent.toPlainText().strip()
         teacher_txt = self.entry_teacher.text().strip()
-        off_site_txt = compute_off_site_text(teacher_txt, abs_txt, short_txt)
-        day_txt = self.combo_day.currentText()
-        date_txt = self.date_picker.date().toString("dd/MM/yyyy")
-        return rows_data, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt
-
-        abs_txt = self.txt_absent.toPlainText().strip()
-        short_txt = self.txt_short_leave.toPlainText().strip()
-        cls_txt = self.txt_classes_absent.toPlainText().strip()
-        teacher_txt = self.entry_teacher.text().strip()
-        off_site_txt = compute_off_site_text(teacher_txt, abs_txt, short_txt)
+        off_site_txt = compute_off_site_text(teacher_txt, abs_txt, short_txt, explicit_off_site_txt)
         day_txt = self.combo_day.currentText()
         date_txt = self.date_picker.date().toString("dd/MM/yyyy")
         return rows_data, teacher_txt, day_txt, date_txt, abs_txt, off_site_txt, short_txt, cls_txt
@@ -2125,6 +2298,7 @@ class QtApp(QMainWindow):
             self.loaded_paths = {}
             self.clear_table()
             self.txt_absent.clear()
+            self.txt_off_site.clear()
             self.txt_short_leave.clear()
             self.txt_classes_absent.clear()
             self.entry_teacher.clear()

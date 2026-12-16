@@ -81,10 +81,15 @@ class DatabaseHandler:
                             short_text TEXT,
                             classes_text TEXT,
                             rows_json TEXT,
-                            confirmed_at TEXT
+                            confirmed_at TEXT,
+                            off_site_text TEXT DEFAULT ''
                         )''')
             try:
                 c.execute("ALTER TABLE daily_stats ADD COLUMN details TEXT")
+            except Exception:
+                pass
+            try:
+                c.execute("ALTER TABLE confirmed_plans ADD COLUMN off_site_text TEXT DEFAULT ''")
             except Exception:
                 pass
             conn.commit()
@@ -108,16 +113,17 @@ class DatabaseHandler:
         logger.info(f"Statistiche giornaliere aggiornate ({day_str}): {count} docenti assenti su {tot_teachers} totali")
 
     def save_confirmed_plan(self, date_str: str, day_name: str, absent_text: str,
-                            short_text: str, classes_text: str, rows: List[Tuple[Any, ...]]):
+                            short_text: str, classes_text: str, rows: List[Tuple[Any, ...]],
+                            off_site_text: str = ""):
         """Salva un prospetto giornaliero confermato nello storico."""
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         rows_json = json.dumps(rows, ensure_ascii=False)
         with self.get_connection() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO confirmed_plans
-                   (date, day_name, absent_text, short_text, classes_text, rows_json, confirmed_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (date_str, day_name, absent_text, short_text, classes_text, rows_json, now_str)
+                   (date, day_name, absent_text, short_text, classes_text, rows_json, confirmed_at, off_site_text)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (date_str, day_name, absent_text, short_text, classes_text, rows_json, now_str, off_site_text)
             )
             conn.commit()
         logger.info(f"Prospetto confermato salvato per {date_str} ({day_name}): {len(rows)} righe")
@@ -126,7 +132,7 @@ class DatabaseHandler:
         """Restituisce l'elenco dei prospetti confermati, dal più recente."""
         with self.get_connection() as conn:
             c = conn.cursor()
-            c.execute("""SELECT date, day_name, absent_text, short_text, classes_text, rows_json, confirmed_at
+            c.execute("""SELECT date, day_name, absent_text, short_text, classes_text, rows_json, confirmed_at, off_site_text
                          FROM confirmed_plans ORDER BY date DESC""")
             out = []
             for r in c.fetchall():
@@ -141,7 +147,8 @@ class DatabaseHandler:
                     'short_text': r[3] or '',
                     'classes_text': r[4] or '',
                     'rows': rows,
-                    'confirmed_at': r[6] or ''
+                    'confirmed_at': r[6] or '',
+                    'off_site_text': r[7] or ''
                 })
             return out
 

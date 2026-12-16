@@ -171,7 +171,7 @@ class TestV4QtAppHeadless:
 
         app = QApplication.instance() or QApplication([])
         win = QtApp()
-        assert win.windowTitle().startswith("Gestione Sostituzioni 4.1")
+        assert win.windowTitle().startswith("Gestione Sostituzioni 4.2")
         win.clear_table()
         assert win.tree.rowCount() == 0
         win.close()
@@ -399,6 +399,189 @@ class TestV41PartialAbsentClasses:
         results = engine.find_substitutions("LUNEDÌ", ["VERDI"], ["VERDI"], {}, absent_map)
         hours = [r[1] for r in results if r[0] == "3AENO"]
         assert hours == [1]
+
+
+class TestV42OffSiteTeachers:
+    """Verifica il 4° riquadro 'Fuori Sede (Missioni)', esclusione dalle statistiche e simmetria UI (v4.2)."""
+
+    def test_parse_off_site_teachers_formats(self):
+        from gestione_sostituzioni.utils import parse_off_site_teachers
+
+        raw = """
+        ROSSI
+        VERDI 2 3
+        BIANCHI 4-6
+        DE LUCA 1ª 2ª
+        NERI 1, NERI 5
+        """
+        parsed = parse_off_site_teachers(raw)
+        assert parsed["ROSSI"] is None
+        assert parsed["VERDI"] == {2, 3}
+        assert parsed["BIANCHI"] == {4, 5, 6}
+        assert parsed["DELUCA"] == {1, 2}
+        assert parsed["NERI"] == {1, 5}
+
+    def test_compute_off_site_text_combines_explicit_and_legacy(self):
+        from gestione_sostituzioni.exporters import compute_off_site_text
+
+        txt = compute_off_site_text("ROSSI, BIANCHI", "ROSSI", "", explicit_off_site_text="VERDI 2 3")
+        assert "VERDI 2 3" in txt
+        assert "BIANCHI" in txt
+        assert "ROSSI" not in txt
+
+    def test_off_site_teachers_substituted_but_excluded_from_absence_stats(self, tmp_path):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from gestione_sostituzioni.qt_app import QtApp
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp()
+
+        # Usa un DB temporaneo isolato per non sporcare il DB reale dell'utente
+        win.db = DatabaseHandler()
+        win.db.db_path = str(tmp_path / "test_v42.sqlite")
+        win.db.setup()
+        win.dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "VERDI", "blocked": []},
+                    2: {"text": "VERDI", "blocked": []},
+                    3: {"text": "VERDI", "blocked": []},
+                }
+            },
+            "4BENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ROSSI", "blocked": []},
+                }
+            },
+        }
+        win.dm.db_pers = {}
+        win.dm.db_sos = {}
+        win.dm.db_alt = {}
+        win.dm.db_pot = {}
+        win.dm.db_pay = {}
+        win.dm.db_disp = {}
+        win.dm.total_teachers = 50
+        win.entry_total_teachers.setText("50")
+        win.combo_day.setCurrentText("LUNEDÌ")
+
+        # ROSSI assente (conta in statistiche), VERDI fuori sede solo ore 2-3 (NON conta in statistiche!)
+        win.txt_absent.setPlainText("ROSSI")
+        win.txt_off_site.setPlainText("VERDI 2 3")
+        win.txt_short_leave.clear()
+        win.txt_classes_absent.clear()
+        win.entry_teacher.clear()
+
+        win.run_calculation()
+
+        # In tabella: 4BENO ora 1 (ROSSI) + 3AENO ore 2 e 3 (VERDI) -> ora 1 di VERDI NON deve comparire!
+        rows = [(win.tree.item(r, 0).text(), win.tree.item(r, 1).text()) for r in range(win.tree.rowCount())]
+        assert ("4BENO", "1ª") in rows
+        assert ("3AENO", "2ª") in rows
+        assert ("3AENO", "3ª") in rows
+        assert ("3AENO", "1ª") not in rows
+
+        # Statistiche assenze: ROSSI = 1 ora, VERDI assente = NON presente!
+        _, _, _, _, det = win.db.get_stats()
+        assert det.get("ROSSI") == 1
+        assert "VERDI" not in det
+
+        # Verifica export include 'VERDI 2 3' nella colonna Fuori Sede
+        _, _, _, _, _, off_site_txt, _, _ = win._collect_table_export_data()
+        assert "VERDI 2 3" in off_site_txt
+
+        # Verifica simmetria dei 4 riquadri
+        win.resize(1480, 940)
+        win.show()
+        app.processEvents()
+        geoms = [win.findChild(object, f"InputCard_{m}").geometry() for m in ("teacher", "off_site", "short_leave", "class")]
+        widths = [g.width() for g in geoms]
+        heights = [g.height() for g in geoms]
+        assert max(widths) - min(widths) <= 2, f"Larghezze non simmetriche: {widths}"
+        assert len(set(heights)) == 1, f"Altezze non uniformi: {heights}"
+
+        win.close()
+
+    def test_confirmed_plan_persists_off_site_text(self, tmp_path):
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        db = DatabaseHandler()
+        db.db_path = str(tmp_path / "test_hist_v42.sqlite")
+        db.setup()
+        db.save_confirmed_plan(
+            "2026-12-16", "MERCOLEDÌ", "ROSSI", "BIANCHI 1 2", "3AENO 4 5",
+            [("4BENO", 1, "ROSSI", "CLASSE SCOPERTA", "scoperta", "ROSSI")],
+            off_site_text="VERDI 2 3"
+        )
+        plans = db.get_confirmed_plans()
+        assert len(plans) == 1
+        assert plans[0]["off_site_text"] == "VERDI 2 3"
+
+    def test_filtered_out_absent_teacher_does_not_consume_substitutes_but_counts_in_stats(self, tmp_path):
+        """Scenario 'Bassu con supplente': Bassu è assente (box rosso) ma esclusa dal FILTRO DOCENTE.
+        - Bassu NON deve consumare l'unico docente di potenziamento disponibile alla 2ª ora (che deve andare a ROSSI).
+        - Bassu NON deve comparire in tabella.
+        - Bassu DEVE comunque essere conteggiata nelle statistiche assenze (per le sue 2 ore del giorno).
+        """
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from gestione_sostituzioni.qt_app import QtApp
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp()
+
+        win.db = DatabaseHandler()
+        win.db.db_path = str(tmp_path / "test_bassu_filter.sqlite")
+        win.db.setup()
+
+        win.dm.db_main = {
+            "1AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "BASSU", "blocked": []},
+                    2: {"text": "BASSU", "blocked": []},
+                }
+            },
+            "2BENO": {
+                "LUNEDÌ": {
+                    2: {"text": "ROSSI", "blocked": []},
+                }
+            },
+        }
+        win.dm.db_pers = {}
+        win.dm.db_sos = {}
+        win.dm.db_alt = {}
+        win.dm.db_pot = {"LUNEDÌ": {2: ["BIANCHI"]}}
+        win.dm.db_pay = {}
+        win.dm.db_disp = {}
+        win.dm.total_teachers = 50
+        win.entry_total_teachers.setText("50")
+        win.combo_day.setCurrentText("LUNEDÌ")
+
+        # Sia BASSU sia ROSSI sono assenti nel box rosso, ma nel FILTRO DOCENTE c'è solo ROSSI
+        win.txt_absent.setPlainText("BASSU\nROSSI")
+        win.txt_off_site.clear()
+        win.txt_short_leave.clear()
+        win.txt_classes_absent.clear()
+        win.entry_teacher.setText("ROSSI")
+
+        win.run_calculation()
+
+        # In tabella deve esserci SOLO ROSSI (2BENO ora 2) e DEVE ricevere POTENZIAMENTO: BIANCHI!
+        assert win.tree.rowCount() == 1
+        assert win.tree.item(0, 0).text() == "2BENO"
+        assert win.tree.item(0, 1).text() == "2ª"
+        assert "BIANCHI" in win.tree.item(0, 3).text()
+
+        # Nelle statistiche assenze devono risultare ENTRAMBI: ROSSI (1 ora) e BASSU (2 ore)!
+        _, _, _, _, det = win.db.get_stats()
+        assert det.get("ROSSI") == 1
+        assert det.get("BASSU") == 2
+
+        win.close()
+
+
 
 
 

@@ -1,6 +1,6 @@
 """
 gestione_sostituzioni.engine
-Motore di calcolo delle sostituzioni (Versione 4.1).
+Motore di calcolo delle sostituzioni (Versione 4.2).
 Supporta gerarchia estesa, rotazione Round-Robin persistente/idempotente,
 confronto rigoroso delle classi, classi assenti per l'intera giornata o per singole ore
 e raccolta delle alternative per ogni ora.
@@ -362,3 +362,102 @@ class SubstitutionEngine:
 
         logger.info(f"Calcolo sostituzioni completato: {len(results)} risultati per {day}")
         return results
+
+    def count_teacher_scheduled_hours(
+        self,
+        day: str,
+        teacher_slug: str,
+        absent_classes_slugs: Union[List[str], Dict[str, Optional[Collection[int]]]] = None,
+        only_hours: Optional[Collection[int]] = None,
+    ) -> int:
+        """
+        Conta le ore di lezione effettive di un docente nel giorno indicato (per le statistiche assenze),
+        senza impegnare risorse di sostituzione. Usato per i docenti assenti esclusi dal FILTRO DOCENTE
+        (es. docenti in malattia coperti da supplente esterno).
+        """
+        if not teacher_slug or not day:
+            return 0
+
+        absent_map: Dict[str, Optional[Set[int]]] = {}
+        if isinstance(absent_classes_slugs, dict):
+            for a_cls, hrs in absent_classes_slugs.items():
+                if a_cls:
+                    absent_map[normalize_class(str(a_cls))] = {int(x) for x in hrs} if hrs else None
+        elif absent_classes_slugs:
+            for a_cls in absent_classes_slugs:
+                if a_cls:
+                    absent_map[normalize_class(str(a_cls))] = None
+
+        def cls_is_absent(c_name: str, h_int: int) -> bool:
+            if not c_name or not absent_map:
+                return False
+            for a_cls, hrs in absent_map.items():
+                if a_cls and classes_match(c_name, a_cls):
+                    if hrs is None or h_int in hrs:
+                        return True
+            return False
+
+        only_set = {int(x) for x in only_hours} if only_hours is not None else None
+        hours_found: Set[int] = set()
+
+        # 1. Orario classi principale (db_main)
+        for cls in self.dm.db_main:
+            if day in self.dm.db_main[cls]:
+                for h_val, cell in self.dm.db_main[cls][day].items():
+                    try:
+                        h_int = int(h_val)
+                    except (ValueError, TypeError):
+                        continue
+                    if only_set is not None and h_int not in only_set:
+                        continue
+                    if cls_is_absent(cls, h_int):
+                        continue
+                    clean = re.sub(r'[\-\/\.;&,]', ' ', cell.get('text', '').upper())
+                    tokens = [to_slug(w) for w in clean.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
+                    if teacher_slug in tokens:
+                        hours_found.add(h_int)
+
+        # 2. Orario personale (db_pers)
+        if teacher_slug in self.dm.db_pers and day in self.dm.db_pers[teacher_slug]:
+            for h_key, cls in self.dm.db_pers[teacher_slug][day].items():
+                if h_key == '_name':
+                    continue
+                try:
+                    h_int = int(h_key)
+                except (ValueError, TypeError):
+                    continue
+                if only_set is not None and h_int not in only_set:
+                    continue
+                if cls_is_absent(cls, h_int):
+                    continue
+                hours_found.add(h_int)
+
+        # 3. Orario sostegno (db_sos)
+        if teacher_slug in self.dm.db_sos and isinstance(self.dm.db_sos[teacher_slug], dict) and day in self.dm.db_sos[teacher_slug]:
+            for h_key, cls in self.dm.db_sos[teacher_slug][day].items():
+                if h_key == '_name':
+                    continue
+                try:
+                    h_int = int(h_key)
+                except (ValueError, TypeError):
+                    continue
+                if only_set is not None and h_int not in only_set:
+                    continue
+                if cls_is_absent(cls, h_int):
+                    continue
+                hours_found.add(h_int)
+
+        # 4. Materia alternativa (db_alt)
+        if day in self.dm.db_alt:
+            for h_val, alt_map in self.dm.db_alt[day].items():
+                try:
+                    h_int = int(h_val)
+                except (ValueError, TypeError):
+                    continue
+                if only_set is not None and h_int not in only_set:
+                    continue
+                for cls, alt_t in alt_map.items():
+                    if to_slug(alt_t) == teacher_slug and not cls_is_absent(cls, h_int):
+                        hours_found.add(h_int)
+
+        return len(hours_found)
