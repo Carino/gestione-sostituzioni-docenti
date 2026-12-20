@@ -14,8 +14,8 @@ class Configuration:
     """Configurazione centralizzata dell'applicazione."""
 
     APP_NAME = "Gestione Sostituzioni"
-    APP_VERSION = "4.2"
-    APP_DATE = "16 Dicembre 2026"
+    APP_VERSION = "4.3"
+    APP_DATE = "20 Dicembre 2026"
     APP_AUTHOR = "Mario Carta"
     SCHOOL_NAME = "I.P.S.A.R - I.P.S.E.O.A Alberghiero Sassari"
 
@@ -38,7 +38,8 @@ class Configuration:
         'pagamento': '#C8E6C9',
         'scoperta': '#FFCDD2',
         'alternativa': '#E1BEE7',
-        'coperta': '#A5D6A7'
+        'coperta': '#A5D6A7',
+        'anticipo': '#DBEAFE'
     }
 
     TAG_META = {
@@ -50,6 +51,7 @@ class Configuration:
         'pagamento':    ('💶 Ore a Pagamento',      '#2E7D32', '#C8E6C9'),
         'alternativa':  ('✝️ Materia Alternativa',  '#6A1B9A', '#E1BEE7'),
         'coperta':      ('✅ Coperta Manualmente',  '#1B5E20', '#A5D6A7'),
+        'anticipo':     ('⏩ Anticipo Ora',         '#1D4ED8', '#DBEAFE'),
         'scoperta':     ('⛔ Classe Scoperta',      '#C62828', '#FFCDD2'),
     }
 

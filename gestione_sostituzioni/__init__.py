@@ -1,8 +1,8 @@
 """
-Gestione Sostituzioni v4.2 — Pacchetto Modulare
+Gestione Sostituzioni v4.3 — Pacchetto Modulare
 Applicazione professionale con interfaccia PySide6 per la gestione delle sostituzioni docenti.
 """
 
-__version__ = "4.2"
+__version__ = "4.3"
 __author__ = "Mario Carta"
-__date__ = "16 Dicembre 2026"
+__date__ = "20 Dicembre 2026"

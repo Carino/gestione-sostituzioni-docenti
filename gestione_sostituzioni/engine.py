@@ -1,6 +1,6 @@
 """
 gestione_sostituzioni.engine
-Motore di calcolo delle sostituzioni (Versione 4.2).
+Motore di calcolo delle sostituzioni (Versione 4.3).
 Supporta gerarchia estesa, rotazione Round-Robin persistente/idempotente,
 confronto rigoroso delle classi, classi assenti per l'intera giornata o per singole ore
 e raccolta delle alternative per ogni ora.
@@ -27,6 +27,8 @@ class SubstitutionEngine:
         self._base_pay_usage: Dict[str, int] = {}
         self.last_freed_teachers = {h: [] for h in range(1, 9)}
         self.last_alternatives: Dict[Tuple[str, int], List[Tuple[str, str, str]]] = {}
+        self.last_advance_proposals: List[Dict[str, Any]] = []
+        self.last_advance_by_slot: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
         self.last_day = ""
 
     def set_historical_usage(self, pot_counts: Dict[str, int], pay_counts: Dict[str, int] = None):
@@ -56,6 +58,8 @@ class SubstitutionEngine:
         used_teachers = {}
         self.last_day = day
         self.last_alternatives = {}
+        self.last_advance_proposals = []
+        self.last_advance_by_slot = {}
 
         # Ripristina i conteggi base ad ogni ricalcolo per evitare gonfiamenti (B6)
         self.pot_usage = dict(self._base_pot_usage)
@@ -360,8 +364,228 @@ class SubstitutionEngine:
                                 cell_info = {'text': f'MAT. ALTERNATIVA: {alt_teacher}{rel_note}', 'blocked': []}
                                 process_entry(cls, h, cell_info, 'alt', teacher_slug)
 
-        logger.info(f"Calcolo sostituzioni completato: {len(results)} risultati per {day}")
+        # Fase 3: calcolo proposte di anticipo ora (docenti della stessa classe liberi all'ora scoperta)
+        self._compute_advance_hour_proposals(
+            day=day,
+            results=results,
+            is_teacher_absent=is_teacher_absent,
+            cls_matches_absent=cls_matches_absent,
+            tokenize_cell=tokenize_cell,
+            used_teachers=used_teachers,
+        )
+
+        logger.info(
+            f"Calcolo sostituzioni completato: {len(results)} risultati per {day} "
+            f"({len(self.last_advance_proposals)} proposte di anticipo ora)"
+        )
         return results
+
+    def _get_teacher_busy_hours(self, day: str, teacher_slug: str, cls_matches_absent) -> Set[int]:
+        """Restituisce l'insieme di tutte le ore (1..8) in cui il docente è impegnato in quel giorno."""
+        busy: Set[int] = set()
+        if not teacher_slug or not day:
+            return busy
+
+        # 1. Orario classi principale (db_main)
+        for cls in self.dm.db_main:
+            if day in self.dm.db_main[cls]:
+                for h_val, cell in self.dm.db_main[cls][day].items():
+                    try:
+                        h_int = int(h_val)
+                    except (ValueError, TypeError):
+                        continue
+                    if cls_matches_absent(cls, h_int):
+                        continue
+                    clean = re.sub(r'[\-\/\.;&,]', ' ', cell.get('text', '').upper())
+                    tokens = [to_slug(w) for w in clean.split() if len(w) > 1 and "COMPR" not in w and not is_subject(w)]
+                    if teacher_slug in tokens:
+                        busy.add(h_int)
+
+        # 2. Orario personale (db_pers)
+        if teacher_slug in self.dm.db_pers and day in self.dm.db_pers[teacher_slug]:
+            for h_key, cls in self.dm.db_pers[teacher_slug][day].items():
+                if h_key == '_name':
+                    continue
+                try:
+                    h_int = int(h_key)
+                except (ValueError, TypeError):
+                    continue
+                if cls_matches_absent(cls, h_int):
+                    continue
+                busy.add(h_int)
+
+        # 3. Orario sostegno (db_sos)
+        if teacher_slug in self.dm.db_sos and isinstance(self.dm.db_sos[teacher_slug], dict) and day in self.dm.db_sos[teacher_slug]:
+            for h_key, cls in self.dm.db_sos[teacher_slug][day].items():
+                if h_key == '_name':
+                    continue
+                try:
+                    h_int = int(h_key)
+                except (ValueError, TypeError):
+                    continue
+                if cls_matches_absent(cls, h_int):
+                    continue
+                busy.add(h_int)
+
+        # 4. Materia alternativa (db_alt)
+        if day in self.dm.db_alt:
+            for h_val, alt_map in self.dm.db_alt[day].items():
+                try:
+                    h_int = int(h_val)
+                except (ValueError, TypeError):
+                    continue
+                for cls, alt_t in alt_map.items():
+                    if to_slug(alt_t) == teacher_slug and not cls_matches_absent(cls, h_int):
+                        busy.add(h_int)
+
+        # 5. Disposizioni orarie (db_disp)
+        if hasattr(self.dm, 'db_disp') and day in self.dm.db_disp:
+            for h_val, disp_list in self.dm.db_disp[day].items():
+                try:
+                    h_int = int(h_val)
+                except (ValueError, TypeError):
+                    continue
+                if any(to_slug(d) == teacher_slug for d in disp_list):
+                    busy.add(h_int)
+
+        return busy
+
+    def _compute_advance_hour_proposals(
+        self,
+        day: str,
+        results: List[Tuple[Any, ...]],
+        is_teacher_absent,
+        cls_matches_absent,
+        tokenize_cell,
+        used_teachers: Dict[str, bool],
+    ):
+        """
+        Individua per ogni ora scoperta/sostituita i docenti della STESSA classe che hanno lezione
+        in un'ora successiva (con priorità all'ultima ora della classe per consentire l'uscita
+        anticipata) e risultano LIBERI all'ora scoperta (per ora buca o perché iniziano le lezioni dopo).
+        """
+        proposals: List[Dict[str, Any]] = []
+        by_slot: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
+        busy_cache: Dict[str, Set[int]] = {}
+        seen_keys: Set[Tuple[str, int, str, int]] = set()
+
+        for r in results:
+            cls = str(r[0])
+            h = int(r[1])
+            sit_txt = str(r[2])
+            res_txt = str(r[3])
+            tag = str(r[4])
+
+            if cls not in self.dm.db_main or day not in self.dm.db_main[cls]:
+                continue
+
+            # Ore attive della classe nel giorno (escluse eventuali ore in cui la classe è assente)
+            day_slots = self.dm.db_main[cls][day]
+            valid_class_hours = sorted(
+                int(hk) for hk in day_slots.keys()
+                if str(hk).isdigit() and not cls_matches_absent(cls, int(hk))
+            )
+            if not valid_class_hours:
+                continue
+
+            last_class_hour = max(valid_class_hours)
+
+            # Esamina tutte le ore successive della stessa classe (priorità all'ultima ora)
+            for h_later in sorted([x for x in valid_class_hours if x > h], reverse=True):
+                cell_later = day_slots.get(h_later)
+                if not cell_later:
+                    continue
+                later_tokens = tokenize_cell(cell_later.get('text', ''))
+                if not later_tokens:
+                    continue
+                is_compresenza = len(later_tokens) > 1 or bool(cell_later.get('blocked'))
+
+                for t_name in later_tokens:
+                    t_slug = to_slug(t_name)
+                    if not t_slug:
+                        continue
+                    dedup_key = (cls, h, t_slug, h_later)
+                    if dedup_key in seen_keys:
+                        continue
+
+                    # Il docente non deve essere assente/fuori sede/in permesso né all'ora h né all'ora h_later
+                    if is_teacher_absent(t_slug, h) or is_teacher_absent(t_slug, h_later):
+                        continue
+
+                    # Non deve essere già impegnato in una sostituzione all'ora h
+                    if used_teachers.get(f"{h}-{t_slug}"):
+                        continue
+
+                    # Calcola tutte le ore occupate del docente in quel giorno (con cache)
+                    if t_slug not in busy_cache:
+                        busy_cache[t_slug] = self._get_teacher_busy_hours(day, t_slug, cls_matches_absent)
+                    busy_hours = busy_cache[t_slug]
+
+                    # Deve essere completamente LIBERO all'ora h
+                    if h in busy_hours:
+                        continue
+
+                    # Determina il motivo della disponibilità all'ora h
+                    has_earlier = any(bh < h for bh in busy_hours)
+                    if has_earlier:
+                        availability_type = "ora_buca"
+                        reason = "Ora buca (già a scuola)"
+                    else:
+                        first_busy = min(busy_hours) if busy_hours else h_later
+                        availability_type = "entra_dopo"
+                        reason = f"Inizia le lezioni alla {first_busy}ª ora"
+
+                    is_last_hour = (h_later == last_class_hour)
+                    sos_suffix = " (sostegno presente)" if tag == "sostegno" else ""
+                    if is_last_hour and not is_compresenza:
+                        effect = f"Anticipa l'ultima ora ({h_later}ª → {h}ª): uscita anticipata{sos_suffix}"
+                        suggested_text = f"ANTICIPO ORA: {t_name} (anticipa la {h_later}ª ora — uscita anticipata)"
+                    elif is_last_hour:
+                        effect = f"Anticipa l'ultima ora ({h_later}ª → {h}ª, in compresenza){sos_suffix}"
+                        suggested_text = f"ANTICIPO ORA: {t_name} (anticipa la {h_later}ª ora)"
+                    else:
+                        effect = f"Spostamento interno ({h_later}ª → {h}ª){sos_suffix}"
+                        suggested_text = f"ANTICIPO ORA: {t_name} (anticipa la {h_later}ª ora)"
+
+                    # Priorità: 1) scoperta / pagamento / solo sostegno, 2) ultima ora, 3) docente singolo, 4) ora buca
+                    tag_rank = {"scoperta": 0, "pagamento": 1, "sostegno": 2}.get(tag, 3)
+                    priority_score = (
+                        tag_rank,
+                        0 if is_last_hour else 1,
+                        0 if not is_compresenza else 1,
+                        0 if availability_type == "ora_buca" else 1,
+                        -h_later,
+                        cls,
+                        h,
+                    )
+
+                    prop = {
+                        "class": cls,
+                        "hour": h,
+                        "situation": sit_txt,
+                        "current_tag": tag,
+                        "current_sub": res_txt,
+                        "teacher": t_name,
+                        "teacher_slug": t_slug,
+                        "from_hour": h_later,
+                        "is_last_hour": is_last_hour,
+                        "is_compresenza": is_compresenza,
+                        "availability_type": availability_type,
+                        "reason": reason,
+                        "effect": effect,
+                        "suggested_text": suggested_text,
+                        "priority_score": priority_score,
+                    }
+                    seen_keys.add(dedup_key)
+                    proposals.append(prop)
+                    by_slot.setdefault((cls, h), []).append(prop)
+
+        proposals.sort(key=lambda p: p["priority_score"])
+        for slot_key in by_slot:
+            by_slot[slot_key].sort(key=lambda p: p["priority_score"])
+
+        self.last_advance_proposals = proposals
+        self.last_advance_by_slot = by_slot
 
     def count_teacher_scheduled_hours(
         self,

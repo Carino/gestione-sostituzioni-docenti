@@ -1,8 +1,9 @@
 """
 gestione_sostituzioni.qt_app
-Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.2.
+Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.3.
 Organizzata con sidebar di navigazione, percorso giornaliero guidato,
-pannello laterale interattivo delle alternative, archivio storico e statistiche.
+pannello laterale interattivo delle alternative, proposte di anticipo ora,
+archivio storico e statistiche.
 """
 
 import os
@@ -34,7 +35,7 @@ from .exporters import (
 )
 from .qt_dialogs import (
     QtEditorDialog, AboutDialog, GuideDialog, WordExportModeDialog,
-    TeacherSelectionDialog, EditSubstituteDialog
+    TeacherSelectionDialog, EditSubstituteDialog, AdvanceHourDialog
 )
 
 logger = logging.getLogger("GestioneSostituzioni.QtApp")
@@ -341,7 +342,7 @@ class DropFileBox(QFrame):
 
 
 class QtApp(QMainWindow):
-    """Finestra principale dell'applicazione Gestione Sostituzioni v4.2."""
+    """Finestra principale dell'applicazione Gestione Sostituzioni v4.3."""
 
     def __init__(self):
         super().__init__()
@@ -633,6 +634,17 @@ class QtApp(QMainWindow):
         mid_bar.addWidget(self.lbl_count_covered)
         mid_bar.addWidget(self.lbl_count_pay)
         mid_bar.addWidget(self.lbl_count_uncovered)
+
+        self.btn_advance_proposals = QPushButton("⏩ Proposte Anticipo (0)")
+        self.btn_advance_proposals.setCursor(Qt.PointingHandCursor)
+        self.btn_advance_proposals.setToolTip(
+            "Visualizza l'elenco dei docenti della stessa classe liberi all'ora scoperta "
+            "(per ora buca o inizio lezioni successivo) che possono anticipare la propria ora"
+        )
+        self.btn_advance_proposals.clicked.connect(self.open_advance_proposals_dialog)
+        self.btn_advance_proposals.setVisible(False)
+        mid_bar.addWidget(self.btn_advance_proposals)
+
         mid_bar.addStretch()
 
         mid_bar.addWidget(QLabel("🔍 Cerca:"))
@@ -1443,6 +1455,8 @@ class QtApp(QMainWindow):
         self.current_results = []
         self._update_counter_badges(0, 0, 0, 0)
         self._clear_side_alternatives_panel()
+        if hasattr(self, 'btn_advance_proposals'):
+            self.btn_advance_proposals.setVisible(False)
 
     def run_calculation(self):
         self.clear_table()
@@ -1552,6 +1566,7 @@ class QtApp(QMainWindow):
 
         # Popolamento Tabella UI (i risultati sono già calcolati esattamente sui substitution_targets)
         self._populate_table(results)
+        self._update_advance_proposals_badge()
 
         if not results:
             QMessageBox.information(self, "Esito", "Nessuna classe scoperta o sostituzione richiesta per i criteri indicati.")
@@ -1648,6 +1663,8 @@ class QtApp(QMainWindow):
         c3_u = c3.upper()
         if "SCOPERTA" in c3_u:
             tag = "scoperta"
+        elif "ANTICIPO" in c3_u:
+            tag = "anticipo"
         elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
             tag = "coperta"
         elif "DISP" in c3_u:
@@ -1804,6 +1821,44 @@ class QtApp(QMainWindow):
                 btn_alt.clicked.connect(lambda _, ts=text_sub, st=sub_tag, r_i=row_idx: self._apply_substitute_to_row(r_i, ts, st))
                 self.side_alt_layout.addWidget(btn_alt)
 
+        # Cerca proposte di anticipo ora per questa classe e ora
+        adv_props = self.engine.last_advance_by_slot.get((cls_name, hour_num), [])
+        if adv_props:
+            lbl_adv = QLabel("<b>⏩ Anticipo Ora Possibile (stessa classe):</b>")
+            lbl_adv.setStyleSheet("color: #1D4ED8; font-size: 11.5px; margin-top: 8px; border: none;")
+            self.side_alt_layout.addWidget(lbl_adv)
+
+            for prop in adv_props:
+                avail_ico = "🟢" if prop.get("availability_type") == "ora_buca" else "🔵"
+                is_active_adv = (prop["teacher"].upper() in current_sub.upper() and "ANTICIPO" in current_sub.upper())
+                border_adv = "2px solid #1D4ED8" if is_active_adv else "1px solid #93C5FD"
+                btn_adv = QPushButton(
+                    f"⏩ {prop['teacher']} (anticipa la {prop['from_hour']}ª ora)\n"
+                    f"{avail_ico} {prop['reason']}\n"
+                    f"↳ {prop['effect']}"
+                )
+                btn_adv.setCursor(Qt.PointingHandCursor)
+                btn_adv.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: #DBEAFE;
+                        border: {border_adv};
+                        border-radius: 6px;
+                        padding: 7px 9px;
+                        text-align: left;
+                        font-weight: 600;
+                        font-size: 11.5px;
+                        color: #1E3A8A;
+                    }}
+                    QPushButton:hover {{
+                        border: 2px solid #1D4ED8;
+                        background-color: #BFDBFE;
+                    }}
+                """)
+                btn_adv.clicked.connect(
+                    lambda _, ts=prop["suggested_text"], r_i=row_idx: self._apply_substitute_to_row(r_i, ts, "anticipo")
+                )
+                self.side_alt_layout.addWidget(btn_adv)
+
         # Box Azioni e Note Rapide
         quick_frame = QFrame()
         quick_frame.setStyleSheet("background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px; margin-top: 8px;")
@@ -1835,6 +1890,59 @@ class QtApp(QMainWindow):
 
         self.side_alt_layout.addWidget(quick_frame)
         self.side_alt_layout.addStretch()
+
+    def _update_advance_proposals_badge(self):
+        """Aggiorna il pulsante/avviso delle proposte di anticipo ora nella barra superiore."""
+        props = getattr(self.engine, 'last_advance_proposals', []) or []
+        if not props:
+            self.btn_advance_proposals.setVisible(False)
+            return
+        classes_cnt = len({p["class"] for p in props})
+        urgent_cnt = sum(1 for p in props if p.get("current_tag") in ("scoperta", "pagamento", "sostegno"))
+        cls_word = "classe" if classes_cnt == 1 else "classi"
+        if urgent_cnt > 0:
+            self.btn_advance_proposals.setText(f"⏩ Proposte Anticipo ({len(props)} su {classes_cnt} {cls_word})")
+            self.btn_advance_proposals.setStyleSheet("""
+                QPushButton {
+                    background-color: #2563EB; color: #FFFFFF; border: none;
+                    border-radius: 12px; padding: 4px 12px; font-weight: 700; font-size: 12px;
+                }
+                QPushButton:hover { background-color: #1D4ED8; }
+            """)
+        else:
+            self.btn_advance_proposals.setText(f"⏩ Proposte Anticipo ({len(props)})")
+            self.btn_advance_proposals.setStyleSheet("""
+                QPushButton {
+                    background-color: #DBEAFE; color: #1E3A8A; border: 1px solid #93C5FD;
+                    border-radius: 12px; padding: 4px 12px; font-weight: 700; font-size: 12px;
+                }
+                QPushButton:hover { background-color: #BFDBFE; }
+            """)
+        self.btn_advance_proposals.setVisible(True)
+
+    def open_advance_proposals_dialog(self):
+        """Apre l'elenco multi-classe delle proposte di anticipo ora."""
+        props = getattr(self.engine, 'last_advance_proposals', []) or []
+        if not props:
+            return QMessageBox.information(
+                self, "Proposte di Anticipo Ora",
+                "Nessuna proposta di anticipo ora individuata per il calcolo corrente."
+            )
+        dlg = AdvanceHourDialog(self, props, self._apply_advance_proposal_by_slot)
+        dlg.exec()
+
+    def _apply_advance_proposal_by_slot(self, cls_name: str, hour_num: int, new_sub_text: str, new_tag: str = "anticipo"):
+        """Trova la riga corrispondente a (classe, ora) nella tabella e vi applica la proposta di anticipo."""
+        for r in range(self.tree.rowCount()):
+            it0 = self.tree.item(r, 0)
+            it1 = self.tree.item(r, 1)
+            if not it0 or not it1:
+                continue
+            m_h = re.search(r'\d+', it1.text())
+            h_int = int(m_h.group(0)) if m_h else 0
+            if it0.text().strip() == cls_name and h_int == hour_num:
+                self._apply_substitute_to_row(r, new_sub_text, new_tag)
+                return
 
     def _apply_substitute_to_row(self, row_idx: int, new_sub_text: str, new_tag: str):
         if row_idx < 0 or row_idx >= self.tree.rowCount():
@@ -2036,6 +2144,8 @@ class QtApp(QMainWindow):
             c3_u = c3.upper()
             if "SCOPERTA" in c3_u:
                 tag = "scoperta"
+            elif "ANTICIPO" in c3_u:
+                tag = "anticipo"
             elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
                 tag = "coperta"
             elif "PAGAMENTO" in c3_u:
@@ -2136,6 +2246,8 @@ class QtApp(QMainWindow):
             c3_u = c3.upper()
             if "SCOPERTA" in c3_u:
                 tag = "scoperta"
+            elif "ANTICIPO" in c3_u:
+                tag = "anticipo"
             elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
                 tag = "coperta"
             elif "DISP" in c3_u:

@@ -264,7 +264,7 @@
     <header class="header">
         <h1>I.P.S.A.R. - I.P.S.E.O.A. Alberghiero Sassari</h1>
         <p>Manuale Utente Ufficiale — Applicazione Gestione Sostituzioni Docenti</p>
-        <div class="version-badge">Versione 4.2 (PySide6) • Aggiornato al 16 Dicembre 2026</div>
+        <div class="version-badge">Versione 4.3 (PySide6) • Aggiornato al 20 Dicembre 2026</div>
     </header>
 
     <div class="container">
@@ -281,7 +281,7 @@
                 <li><a href="#menu-interattivo">6. Menu Contestuale (Tasto Destro) e Pannello Alternative</a></li>
                 <li><a href="#esportazione">7. Esportazione (Word, PDF, Excel)</a></li>
                 <li><a href="#database">8. Gestione Database, Storico e Backup</a></li>
-                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.2</a></li>
+                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.3</a></li>
             </ul>
         </nav>
 
@@ -539,6 +539,7 @@
             <p>La tabella delle sostituzioni di <strong>Versione 4.0</strong> offre massima flessibilità sia per la digitazione manuale sia per la consultazione e l'assegnazione guidata:</p>
             <ul>
                 <li><strong>🔄 Ordinamento Dinamico per Intestazione (Un Clic):</strong> Cliccando sull'intestazione di qualsiasi colonna (<em>CLASSE</em>, <em>ORA</em>, <em>SITUAZIONE</em> o <em>SOSTITUZIONE ASSEGNATA</em>), l'intera tabella viene immediatamente riordinata in ordine crescente o decrescente (con freccia visiva 🔼/🔽). Consente di ordinare le sostituzioni per classe (1A, 1B, 2A...), cronologicamente per ora (1ª, 2ª, 3ª...) o in ordine alfabetico per nome del docente assente.</li>
+                <li><strong>⏩ Proposte Automatiche di Anticipo Ora (Multi-Classe e Pannello Laterale):</strong> Quando in una classe manca un docente, il programma analizza automaticamente l'orario di tutti i docenti della <em>stessa classe</em> previsti nelle ore successive (dando priorità all'<strong>ultima ora</strong>, che consente l'uscita anticipata della classe senza creare buchi intermedi) e verifica chi risulta <strong>libero all'ora scoperta</strong> — distinguendo tra <em>🟢 Ora buca (già a scuola)</em> e <em>🔵 Inizia le lezioni dopo</em>. Se vengono trovate possibilità di anticipo, nella barra riepilogativa compare il pulsante blu <strong>⏩ Proposte Anticipo (N su M classi)</strong> che apre l'elenco riepilogativo completo con filtri rapidi (<em>Solo classi scoperte, a pagamento o con solo sostegno</em>, <em>Solo ultima ora</em>) e tasto <strong>Applica</strong> con un clic. Le proposte sono segnalate in evidenza anche quando in classe è presente solo il docente di sostegno in compresenza, per consentire di anticipare il docente curricolare qualora si preferisca non lasciare il sostegno da solo con la classe. Le proposte relative alla riga selezionata sono visibili e applicabili anche direttamente dal <em>Pannello Laterale Destro</em>.</li>
                 <li><strong>✍️ Modifica Diretta in Cella (Doppio Clic o F2):</strong> È possibile fare doppio clic su qualunque cella della tabella (in particolare su <em>Situazione</em> o <em>Sostituzione</em>) e digitare qualsiasi annotazione libera (es. <code>LA CLASSE ESCE ALLE ORE 15,15</code> oppure <code>LA CLASSE ENTRA ALLA 2ª ORA</code>). Premendo Invio, il colore della riga e i contatori delle ore scoperte si aggiornano all'istante, e il testo personalizzato viene esportato fedelmente in Word, PDF ed Excel.</li>
                 <li><strong>✏️ Modifica Sostituto o Nota:</strong> Apre una finestra di dialogo interattiva con un menu a tendina contenente i docenti disponibili calcolati dal motore, oltre a pulsanti rapidi predefiniti (es. <em>Esce alle 15:15</em>, <em>Entra 2ª ora</em>, <em>Coperta</em>, <em>Scoperta</em>).</li>
                 <li><strong>🚪 Uscite ed Entrate Rapide (Tasto Destro o Pannello Laterale):</strong> Dal menu contestuale o dai comandi veloci nel pannello destro è possibile impostare con un solo clic <code>LA CLASSE ESCE ALLE ORE 15,15</code> o specificare un orario a piacere.</li>
@@ -579,9 +580,17 @@
             </ul>
         </section>
 
-        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.2 -->
+        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.3 -->
         <section id="novita-v4" class="card" style="border: 2px solid var(--primary); background: #FCFDFE;">
-            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.2 (16 Dicembre 2026)</h2>
+            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.3 (20 Dicembre 2026)</h2>
+            <p>La <strong>Versione 4.3</strong> introduce il sistema intelligente di segnalazione degli <strong>Anticipi Ora</strong> per ottimizzare ulteriormente la copertura delle classi scoperte o a pagamento:</p>
+            <ul>
+                <li><strong>⏩ Rilevamento Automatico Proposte di Anticipo Ora:</strong> per ogni ora da coprire, il motore incrocia l'orario della classe con gli impegni completi di ciascun docente della stessa classe previsto nelle ore successive (curricolare, personale, sostegno, alternativa e disposizioni). Segnala i docenti liberi all'ora scoperta distinguendo <strong>🟢 Ora buca (già a scuola)</strong> e <strong>🔵 Inizia le lezioni dopo</strong>, con priorità all'<strong>ultima ora della classe</strong> per consentire l'uscita anticipata.</li>
+                <li><strong>Elenco Multi-Classe con Avviso in Barra:</strong> dopo il calcolo compare il badge interattivo <code>⏩ Proposte Anticipo (N su M classi)</code> che apre una finestra riepilogativa dedicata a tutte le classi coinvolte, con filtri rapidi e pulsante <em>Applica</em> con un clic.</li>
+                <li><strong>Integrazione nel Pannello Laterale Destro e Colorazione Dedicata:</strong> selezionando una riga in tabella, eventuali anticipi possibili compaiono anche nel pannello destro; applicando un anticipo, la riga viene evidenziata in azzurro chiaro (<code>ANTICIPO ORA: ...</code>) ed esportata fedelmente in Word, PDF ed Excel.</li>
+            </ul>
+
+            <h3>Archivio Novità Versione 4.2 (16 Dicembre 2026)</h3>
             <p>La <strong>Versione 4.2</strong> introduce il <strong>4° riquadro operativo per i Docenti Fuori Sede (Missioni/Incarichi)</strong> e perfeziona la simmetria e l'ergonomia dell'interfaccia grafica:</p>
             <ul>
                 <li><strong>Nuovo 4° Riquadro «FUORI SEDE (Missioni)»:</strong> consente di gestire separatamente i docenti in servizio fuori sede per missioni, accompagnamenti o incarichi, sia per l'intera giornata (<code>Tutto</code>) sia per singole ore o intervalli (es. <code>VERDI 2 3</code> o <code>VERDI 2-4</code>). Le classi del docente vengono regolarmente coperte in quelle ore, i nominativi popolano la colonna <em>Docenti Fuori Sede</em> in Word, PDF, Excel e Storico Prospetti, ma le ore <strong>non vengono conteggiate nelle statistiche delle assenze</strong>.</li>
@@ -622,7 +631,7 @@
     </div>
 
     <footer class="footer">
-        <p><strong>Gestione Sostituzioni 4.2 (PySide6)</strong> — Software per Istituti Scolastici</p>
+        <p><strong>Gestione Sostituzioni 4.3 (PySide6)</strong> — Software per Istituti Scolastici</p>
         <p>© 2026 Mario Carta • Tutti i diritti riservati</p>
     </footer>
 

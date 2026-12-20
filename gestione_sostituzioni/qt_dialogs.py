@@ -1,11 +1,13 @@
 """
 gestione_sostituzioni.qt_dialogs
-Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.2:
+Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.3:
 - QtEditorDialog: editor tabellare CSV avanzato con protezione anti-troncamento
-- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.2
-- AboutDialog: finestra informazioni versione 4.2 (16 Dicembre 2026)
+- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.3
+- AboutDialog: finestra informazioni versione 4.3 (20 Dicembre 2026)
 - WordExportModeDialog: selezione modalità esportazione Word (A Colori / B-N)
 - TeacherSelectionDialog: selezione rapida docenti con checkbox per "Applica a Filtro"
+- EditSubstituteDialog: modifica manuale sostituto o nota rapida
+- AdvanceHourDialog: elenco multi-classe delle proposte di anticipo ora
 """
 
 import csv
@@ -293,7 +295,7 @@ class GuideDialog(QDialog):
             </li>
         </ol>
 
-        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.2</h3>
+        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.3</h3>
         <ol>
             <li><b>🟢 Compresenza Curricolare</b> (Riquadro 1 — costo zero, continuità del gruppo classe)</li>
             <li><b>🟣 Compresenza Sostegno</b> (Riquadro 6 — docente di sostegno già assegnato alla classe)</li>
@@ -304,12 +306,12 @@ class GuideDialog(QDialog):
             <li><b>⛔ Classe Scoperta</b> (con annotazione automatica di eventuale <i>Materia Alternativa</i>)</li>
         </ol>
 
-        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.2 ({Configuration.APP_DATE})</h3>
+        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.3 ({Configuration.APP_DATE})</h3>
         <ul>
-            <li><b>Nuovo 4° Riquadro «FUORI SEDE (Missioni)»:</b> gestione dedicata per i docenti in servizio fuori sede (missioni, accompagnamenti, riunioni esterne, incarichi), sia per l'intera giornata (<code>Tutto</code>) sia per singole ore (es. <code>VERDI 2 3</code> o <code>VERDI 2-4</code>). Le ore vengono coperte dal motore ma <b>non conteggiate come assenze</b> nelle statistiche; i nominativi popolano direttamente la colonna <i>Docenti Fuori Sede</i> in Word, PDF, Excel e Storico Prospetti.</li>
-            <li><b>Interfaccia Simmetrica a 4 Riquadri:</b> tutti i 4 riquadri giornalieri sono perfettamente allineati, di identica larghezza e altezza, con menu a tendina a piena larghezza per docenti/classi e selettori orari ben visibili su riga dedicata.</li>
-            <li><b>Classi Assenti per Singole Ore (v4.1):</b> gestione sia dell'intera giornata (<code>3AENO</code>) sia di singole ore (<code>3AENO 4 5</code>), liberando i docenti solo nelle ore indicate.</li>
-            <li><b>Modifica Diretta in Cella, Ordinamento Dinamico per Colonna, Storico Prospetti e Backup Automatici.</b></li>
+            <li><b>⏩ Proposte Automatiche di Anticipo Ora (Multi-Classe e Pannello Laterale):</b> quando in una classe manca un docente, il motore individua automaticamente i docenti della <i>stessa classe</i> previsti nelle ore successive (con priorità all'<b>ultima ora</b> per consentire l'uscita anticipata) che risultano <b>liberi all'ora scoperta</b> (per <i>ora buca — già a scuola</i> oppure perché <i>iniziano le lezioni dopo</i>). Un pulsante/avviso in barra apre l'elenco riepilogativo di tutte le classi interessate con filtri rapidi e pulsante <b>Applica</b> con un clic.</li>
+            <li><b>Nuovo 4° Riquadro «FUORI SEDE (Missioni)» (v4.2):</b> docenti in missione/incarico (tutto il giorno o singole ore), esclusi dalle statistiche assenze, in un layout simmetrico a 4 riquadri.</li>
+            <li><b>Filtro Selettivo Intelligente (v4.2):</b> i docenti assenti esclusi dal <i>FILTRO DOCENTE</i> (es. coperti da supplente) non consumano potenziamenti/disposizioni ma restano conteggiati nelle statistiche assenze.</li>
+            <li><b>Classi Assenti per Singole Ore (v4.1), Modifica Diretta in Cella, Ordinamento Dinamico, Storico e Backup Automatici.</b></li>
         </ul>
         """
 
@@ -569,5 +571,176 @@ class EditSubstituteDialog(QDialog):
     def _on_apply(self):
         self.result_text = self.combo.currentText().strip()
         self.accept()
+
+
+class AdvanceHourDialog(QDialog):
+    """
+    Finestra riepilogativa multi-classe che segnala tutti i docenti della stessa classe
+    liberi all'ora scoperta (per ora buca o perché iniziano le lezioni dopo) che possono
+    anticipare la propria lezione.
+    """
+
+    def __init__(self, parent, proposals: List[dict], on_apply: Callable[[str, int, str, str], None]):
+        super().__init__(parent)
+        self.proposals = proposals or []
+        self.on_apply = on_apply
+        self.setWindowTitle("⏩ Proposte di Anticipo Ora — Riepilogo Classi")
+        self.resize(1060, 560)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        # Header descrittivo
+        classes_set = {p["class"] for p in self.proposals}
+        urgent_tags = ("scoperta", "pagamento", "sostegno")
+        urgent_cnt = sum(1 for p in self.proposals if p.get("current_tag") in urgent_tags)
+        hdr_frame = QFrame()
+        hdr_frame.setStyleSheet("background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 10px;")
+        hdr_l = QVBoxLayout(hdr_frame)
+        hdr_l.setContentsMargins(8, 4, 8, 4)
+        hdr_l.setSpacing(4)
+
+        lbl_title = QLabel(
+            f"<b>⏩ Trovate {len(self.proposals)} proposte di anticipo ora su {len(classes_set)} classi</b>"
+            f" &nbsp;(<span style='color:#B91C1C;'>{urgent_cnt} su classi scoperte, a pagamento o con solo sostegno</span>)"
+        )
+        lbl_title.setStyleSheet("font-size: 14px; color: #1E3A8A; border: none;")
+        hdr_l.addWidget(lbl_title)
+
+        lbl_sub = QLabel(
+            "I docenti elencati insegnano nella <b>stessa classe</b> in un'ora successiva e risultano <b>liberi all'ora scoperta</b> "
+            "(per <i>ora buca</i> o perché <i>iniziano le lezioni dopo</i>). "
+            "Clicca su <b>Applica</b> per aggiornare subito la riga nel prospetto."
+        )
+        lbl_sub.setWordWrap(True)
+        lbl_sub.setStyleSheet("font-size: 12px; color: #334155; border: none;")
+        hdr_l.addWidget(lbl_sub)
+        layout.addWidget(hdr_frame)
+
+        # Barra filtri rapidi
+        filter_bar = QHBoxLayout()
+        filter_bar.setSpacing(16)
+
+        self.chk_only_urgent = QCheckBox("Mostra solo classi scoperte, a pagamento o con solo sostegno")
+        self.chk_only_urgent.setChecked(urgent_cnt > 0)
+        self.chk_only_urgent.setStyleSheet("font-size: 12px; font-weight: 600; color: #1E293B;")
+        self.chk_only_urgent.toggled.connect(self._populate_table)
+        filter_bar.addWidget(self.chk_only_urgent)
+
+        self.chk_only_last = QCheckBox("Solo ultima ora della classe (uscita anticipata)")
+        self.chk_only_last.setChecked(False)
+        self.chk_only_last.setStyleSheet("font-size: 12px; font-weight: 600; color: #1E293B;")
+        self.chk_only_last.toggled.connect(self._populate_table)
+        filter_bar.addWidget(self.chk_only_last)
+
+        filter_bar.addStretch()
+        layout.addLayout(filter_bar)
+
+        # Tabella proposte
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels([
+            "CLASSE", "ORA", "STATO ATTUALE", "DOCENTE LIBERO",
+            "DISPONIBILITÀ ALL'ORA", "EFFETTO ANTICIPO", "AZIONE"
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        self.table.verticalHeader().setDefaultSectionSize(42)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        layout.addWidget(self.table, 1)
+
+        # Barra inferiore
+        bottom = QHBoxLayout()
+        self.lbl_shown = QLabel("")
+        self.lbl_shown.setStyleSheet("color: #64748B; font-size: 12px;")
+        bottom.addWidget(self.lbl_shown)
+        bottom.addStretch()
+
+        btn_close = QPushButton("Chiudi")
+        btn_close.setObjectName("SecondaryBtn")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.clicked.connect(self.accept)
+        bottom.addWidget(btn_close)
+        layout.addLayout(bottom)
+
+        self._populate_table()
+
+    def _populate_table(self):
+        only_urgent = self.chk_only_urgent.isChecked()
+        only_last = self.chk_only_last.isChecked()
+
+        filtered = []
+        for p in self.proposals:
+            if only_urgent and p.get("current_tag") not in ("scoperta", "pagamento", "sostegno"):
+                continue
+            if only_last and not p.get("is_last_hour"):
+                continue
+            filtered.append(p)
+
+        self.table.setRowCount(0)
+        for r_idx, p in enumerate(filtered):
+            self.table.insertRow(r_idx)
+
+            it_cls = QTableWidgetItem(str(p["class"]))
+            it_cls.setTextAlignment(Qt.AlignCenter)
+            it_cls.setFont(QFont("Segoe UI", 11, QFont.Bold))
+
+            it_hr = QTableWidgetItem(f"{p['hour']}ª")
+            it_hr.setTextAlignment(Qt.AlignCenter)
+            it_hr.setFont(QFont("Segoe UI", 11, QFont.Bold))
+
+            tag = p.get("current_tag", "scoperta")
+            tag_label = Configuration.TAG_META.get(tag, (tag, "#334155", "#FFFFFF"))[0]
+            it_st = QTableWidgetItem(tag_label)
+            it_st.setBackground(QBrush(QColor(Configuration.COLORS.get(tag, "#FFFFFF"))))
+
+            it_t = QTableWidgetItem(str(p["teacher"]))
+            it_t.setFont(QFont("Segoe UI", 11, QFont.Bold))
+
+            avail_icon = "🟢 " if p.get("availability_type") == "ora_buca" else "🔵 "
+            it_reason = QTableWidgetItem(avail_icon + str(p["reason"]))
+
+            it_eff = QTableWidgetItem(str(p["effect"]))
+            if p.get("is_last_hour") and not p.get("is_compresenza"):
+                it_eff.setForeground(QBrush(QColor("#1D4ED8")))
+                it_eff.setFont(QFont("Segoe UI", 10.5, QFont.Bold))
+
+            self.table.setItem(r_idx, 0, it_cls)
+            self.table.setItem(r_idx, 1, it_hr)
+            self.table.setItem(r_idx, 2, it_st)
+            self.table.setItem(r_idx, 3, it_t)
+            self.table.setItem(r_idx, 4, it_reason)
+            self.table.setItem(r_idx, 5, it_eff)
+
+            btn_apply = QPushButton("⏩ Applica")
+            btn_apply.setCursor(Qt.PointingHandCursor)
+            btn_apply.setStyleSheet("""
+                QPushButton {
+                    background-color: #2563EB; color: white; font-weight: 700;
+                    border: none; border-radius: 5px; padding: 5px 12px; font-size: 11.5px;
+                }
+                QPushButton:hover { background-color: #1D4ED8; }
+                QPushButton:disabled { background-color: #16A34A; color: white; }
+            """)
+
+            def _make_handler(prop=p, btn=btn_apply):
+                def _handle():
+                    if self.on_apply:
+                        self.on_apply(prop["class"], int(prop["hour"]), prop["suggested_text"], "anticipo")
+                    btn.setText("✓ Applicato")
+                    btn.setEnabled(False)
+                return _handle
+
+            btn_apply.clicked.connect(_make_handler())
+            self.table.setCellWidget(r_idx, 6, btn_apply)
+
+        self.lbl_shown.setText(f"Visualizzate {len(filtered)} proposte su {len(self.proposals)} totali.")
+
 
 

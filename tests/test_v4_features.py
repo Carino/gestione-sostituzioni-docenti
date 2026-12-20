@@ -171,7 +171,7 @@ class TestV4QtAppHeadless:
 
         app = QApplication.instance() or QApplication([])
         win = QtApp()
-        assert win.windowTitle().startswith("Gestione Sostituzioni 4.2")
+        assert win.windowTitle().startswith("Gestione Sostituzioni 4.3")
         win.clear_table()
         assert win.tree.rowCount() == 0
         win.close()
@@ -580,6 +580,172 @@ class TestV42OffSiteTeachers:
         assert det.get("BASSU") == 2
 
         win.close()
+
+
+class TestV43AdvanceHourProposals:
+    """Verifica il rilevamento delle proposte di anticipo ora (ora buca / inizio dopo) e l'integrazione UI (v4.3)."""
+
+    def test_engine_detects_ora_buca_and_entra_dopo_and_excludes_busy_teachers(self):
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+
+        dm = DataManager()
+        dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ALBERTI", "blocked": []},
+                    2: {"text": "ROSSI", "blocked": []},     # ROSSI assente -> ora 2 scoperta
+                    3: {"text": "OCCUPATO", "blocked": []},  # OCCUPATO insegna in 4BENO all'ora 2 -> NON libero!
+                    4: {"text": "VERDI", "blocked": []},     # VERDI inizia all'ora 4 -> 'entra_dopo'
+                    5: {"text": "BIANCHI", "blocked": []},   # BIANCHI insegna in 4BENO all'ora 1 -> 'ora_buca' + ultima ora!
+                }
+            },
+            "4BENO": {
+                "LUNEDÌ": {
+                    1: {"text": "BIANCHI", "blocked": []},
+                    2: {"text": "OCCUPATO", "blocked": []},
+                }
+            },
+        }
+
+        engine = SubstitutionEngine(dm)
+        engine.find_substitutions("LUNEDÌ", ["ROSSI"], ["ROSSI"], {}, [])
+
+        props = engine.last_advance_by_slot.get(("3AENO", 2), [])
+        teachers = [p["teacher"] for p in props]
+
+        # OCCUPATO non deve comparire perché è impegnato in 4BENO all'ora 2
+        assert "OCCUPATO" not in teachers
+        # BIANCHI (ora buca + ultima ora) deve essere il primo in priorità!
+        assert len(props) == 2
+        assert props[0]["teacher"] == "BIANCHI"
+        assert props[0]["availability_type"] == "ora_buca"
+        assert props[0]["is_last_hour"] is True
+        assert "uscita anticipata" in props[0]["suggested_text"]
+
+        # VERDI (inizia dopo, ora intermedia 4) deve essere secondo
+        assert props[1]["teacher"] == "VERDI"
+        assert props[1]["availability_type"] == "entra_dopo"
+        assert props[1]["is_last_hour"] is False
+
+    def test_qt_app_advance_proposals_badge_dialog_and_apply(self, tmp_path):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from gestione_sostituzioni.qt_app import QtApp
+        from gestione_sostituzioni.qt_dialogs import AdvanceHourDialog
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp()
+        win.db = DatabaseHandler()
+        win.db.db_path = str(tmp_path / "test_v43_adv.sqlite")
+        win.db.setup()
+
+        win.dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ALBERTI", "blocked": []},
+                    2: {"text": "ROSSI", "blocked": []},
+                    5: {"text": "BIANCHI", "blocked": []},
+                }
+            },
+            "4BENO": {
+                "LUNEDÌ": {
+                    1: {"text": "BIANCHI", "blocked": []},
+                }
+            },
+        }
+        win.dm.db_pers = {}
+        win.dm.db_sos = {}
+        win.dm.db_alt = {}
+        win.dm.db_pot = {}
+        win.dm.db_pay = {}
+        win.dm.db_disp = {}
+        win.dm.total_teachers = 50
+        win.entry_total_teachers.setText("50")
+        win.combo_day.setCurrentText("LUNEDÌ")
+        win.txt_absent.setPlainText("ROSSI")
+        win.txt_off_site.clear()
+        win.txt_short_leave.clear()
+        win.txt_classes_absent.clear()
+        win.entry_teacher.clear()
+
+        win.run_calculation()
+
+        # Badge delle proposte visibile e valorizzato
+        assert not win.btn_advance_proposals.isHidden()
+        assert "Proposte Anticipo" in win.btn_advance_proposals.text()
+        assert len(win.engine.last_advance_proposals) == 1
+
+        # Istanzia la finestra AdvanceHourDialog e verifica la tabella
+        dlg = AdvanceHourDialog(win, win.engine.last_advance_proposals, win._apply_advance_proposal_by_slot)
+        assert dlg.table.rowCount() == 1
+        assert dlg.table.item(0, 0).text() == "3AENO"
+        assert dlg.table.item(0, 3).text() == "BIANCHI"
+
+        # Applica la proposta alla riga della tabella principale
+        prop = win.engine.last_advance_proposals[0]
+        win._apply_advance_proposal_by_slot(prop["class"], prop["hour"], prop["suggested_text"], "anticipo")
+
+        assert "ANTICIPO ORA: BIANCHI" in win.tree.item(0, 3).text()
+        assert win.lbl_count_uncovered.text() == "0 scoperte"
+        assert win.lbl_count_covered.text() == "1 coperte"
+
+        rows_data, *_ = win._collect_table_export_data()
+        assert rows_data[0][1] == "anticipo"
+        assert "ANTICIPO ORA: BIANCHI" in rows_data[0][0][3]
+
+        dlg.close()
+        win.close()
+
+    def test_advance_proposal_included_by_default_when_sostegno_present(self):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+        from gestione_sostituzioni.qt_dialogs import AdvanceHourDialog
+
+        app = QApplication.instance() or QApplication([])
+        dm = DataManager()
+        dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ALBERTI", "blocked": []},
+                    2: {"text": "ROSSI", "blocked": []},   # Curricolare assente
+                    5: {"text": "BIANCHI", "blocked": []}, # Ultima ora, libero alla 2ª ora
+                }
+            },
+            "4BENO": {
+                "LUNEDÌ": {
+                    1: {"text": "BIANCHI", "blocked": []},
+                }
+            },
+        }
+        dm.db_sos = {
+            "GALLO": {
+                "_name": "GALLO",
+                "LUNEDÌ": {2: "3AENO"},  # Sostegno presente alla 2ª ora in 3AENO!
+            }
+        }
+
+        engine = SubstitutionEngine(dm)
+        results = engine.find_substitutions("LUNEDÌ", ["ROSSI"], ["ROSSI"], {}, [])
+        assert len(results) == 1
+        assert results[0][4] == "sostegno"
+
+        props = engine.last_advance_proposals
+        assert len(props) == 1
+        assert props[0]["current_tag"] == "sostegno"
+        assert "(sostegno presente)" in props[0]["effect"]
+
+        # Deve apparire subito di default in AdvanceHourDialog con il filtro attivo!
+        dlg = AdvanceHourDialog(None, props, lambda *args: None)
+        assert dlg.chk_only_urgent.isChecked() is True
+        assert dlg.table.rowCount() == 1
+        assert dlg.table.item(0, 3).text() == "BIANCHI"
+        dlg.close()
+
+
 
 
 
