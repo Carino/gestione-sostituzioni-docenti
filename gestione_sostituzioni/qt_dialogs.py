@@ -591,10 +591,11 @@ class AdvanceHourDialog(QDialog):
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
 
-        # Header descrittivo
-        classes_set = {p["class"] for p in self.proposals}
+        # Header descrittivo (calcolato sui docenti curricolari di default)
+        curric_props = [p for p in self.proposals if not p.get("is_sostegno")]
+        classes_set = {p["class"] for p in curric_props}
         urgent_tags = ("scoperta", "pagamento", "sostegno")
-        urgent_cnt = sum(1 for p in self.proposals if p.get("current_tag") in urgent_tags)
+        urgent_cnt = sum(1 for p in curric_props if p.get("current_tag") in urgent_tags)
         hdr_frame = QFrame()
         hdr_frame.setStyleSheet("background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 10px;")
         hdr_l = QVBoxLayout(hdr_frame)
@@ -602,46 +603,98 @@ class AdvanceHourDialog(QDialog):
         hdr_l.setSpacing(4)
 
         lbl_title = QLabel(
-            f"<b>⏩ Trovate {len(self.proposals)} proposte di anticipo ora su {len(classes_set)} classi</b>"
-            f" &nbsp;(<span style='color:#B91C1C;'>{urgent_cnt} su classi scoperte, a pagamento o con solo sostegno</span>)"
+            f"<b>⏩ Proposte di anticipo ora: {len(curric_props)} opzioni su {len(classes_set)} classi</b>"
+            f" &nbsp;(<span style='color:#B91C1C;'>{urgent_cnt} su ore scoperte, a pagamento o con solo sostegno</span>)"
         )
         lbl_title.setStyleSheet("font-size: 14px; color: #1E3A8A; border: none;")
         hdr_l.addWidget(lbl_title)
 
         lbl_sub = QLabel(
-            "I docenti elencati insegnano nella <b>stessa classe</b> in un'ora successiva e risultano <b>liberi all'ora scoperta</b> "
-            "(per <i>ora buca</i> o perché <i>iniziano le lezioni dopo</i>). "
-            "Clicca su <b>Applica</b> per aggiornare subito la riga nel prospetto."
+            "La colonna <b>Copertura Attuale</b> indica come è coperta in questo momento quell'ora nella tabella principale. "
+            "I docenti elencati insegnano nella <b>stessa classe</b> in un'ora successiva e sono <b>liberi all'ora da coprire</b>."
         )
         lbl_sub.setWordWrap(True)
         lbl_sub.setStyleSheet("font-size: 12px; color: #334155; border: none;")
         hdr_l.addWidget(lbl_sub)
         layout.addWidget(hdr_frame)
 
-        # Barra filtri rapidi
-        filter_bar = QHBoxLayout()
-        filter_bar.setSpacing(16)
+        # Barra filtri rapidi (2 righe ordinate, QCheckBox nativi ad alta reattività)
+        filter_box = QFrame()
+        filter_box.setObjectName("AdvanceFilterBox")
+        filter_box.setStyleSheet("""
+            QFrame#AdvanceFilterBox {
+                background-color: #F8FAFC;
+                border: 1px solid #CBD5E1;
+                border-radius: 8px;
+            }
+        """)
+        filter_v = QVBoxLayout(filter_box)
+        filter_v.setContentsMargins(12, 8, 12, 8)
+        filter_v.setSpacing(6)
 
-        self.chk_only_urgent = QCheckBox("Mostra solo classi scoperte, a pagamento o con solo sostegno")
+        chk_font = QFont()
+        chk_font.setPointSize(12)
+        chk_font.setWeight(QFont.DemiBold)
+
+        filter_row1 = QHBoxLayout()
+        filter_row1.setSpacing(18)
+
+        self.chk_exclude_sostegno = QCheckBox("Escludi docenti di sostegno dai candidati")
+        self.chk_exclude_sostegno.setFont(chk_font)
+        self.chk_exclude_sostegno.setCursor(Qt.PointingHandCursor)
+        self.chk_exclude_sostegno.setChecked(True)
+        self.chk_exclude_sostegno.toggled.connect(self._populate_table)
+        filter_row1.addWidget(self.chk_exclude_sostegno)
+
+        self.chk_only_urgent = QCheckBox("Solo ore scoperte, a pagamento o con solo sostegno")
+        self.chk_only_urgent.setFont(chk_font)
+        self.chk_only_urgent.setCursor(Qt.PointingHandCursor)
         self.chk_only_urgent.setChecked(urgent_cnt > 0)
-        self.chk_only_urgent.setStyleSheet("font-size: 12px; font-weight: 600; color: #1E293B;")
         self.chk_only_urgent.toggled.connect(self._populate_table)
-        filter_bar.addWidget(self.chk_only_urgent)
+        filter_row1.addWidget(self.chk_only_urgent)
+
+        filter_row1.addStretch()
+        filter_v.addLayout(filter_row1)
+
+        filter_row2 = QHBoxLayout()
+        filter_row2.setSpacing(18)
 
         self.chk_only_last = QCheckBox("Solo ultima ora della classe (uscita anticipata)")
+        self.chk_only_last.setFont(chk_font)
+        self.chk_only_last.setCursor(Qt.PointingHandCursor)
         self.chk_only_last.setChecked(False)
-        self.chk_only_last.setStyleSheet("font-size: 12px; font-weight: 600; color: #1E293B;")
         self.chk_only_last.toggled.connect(self._populate_table)
-        filter_bar.addWidget(self.chk_only_last)
+        filter_row2.addWidget(self.chk_only_last)
 
-        filter_bar.addStretch()
-        layout.addLayout(filter_bar)
+        self.chk_only_ora_buca = QCheckBox("Solo docenti già a scuola (ora buca)")
+        self.chk_only_ora_buca.setFont(chk_font)
+        self.chk_only_ora_buca.setCursor(Qt.PointingHandCursor)
+        self.chk_only_ora_buca.setChecked(False)
+        self.chk_only_ora_buca.toggled.connect(self._populate_table)
+        filter_row2.addWidget(self.chk_only_ora_buca)
 
-        # Tabella proposte
+        lbl_cls_f = QLabel("<b>Classe:</b>")
+        lbl_cls_f.setStyleSheet("font-size: 12px; color: #334155; border: none; background: transparent;")
+        filter_row2.addWidget(lbl_cls_f)
+
+        self.combo_class = QComboBox()
+        all_cls_sorted = sorted({str(p["class"]) for p in self.proposals})
+        self.combo_class.addItems(["Tutte le classi"] + all_cls_sorted)
+        self.combo_class.setFixedSize(150, 28)
+        self.combo_class.currentIndexChanged.connect(self._populate_table)
+        filter_row2.addWidget(self.combo_class)
+
+        filter_row2.addStretch()
+        filter_v.addLayout(filter_row2)
+
+        layout.addWidget(filter_box)
+
+        # Tabella proposte con intestazioni esplicite
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels([
-            "CLASSE", "ORA", "STATO ATTUALE", "DOCENTE LIBERO",
-            "DISPONIBILITÀ ALL'ORA", "EFFETTO ANTICIPO", "AZIONE"
+            "CLASSE", "ORA DA COPRIRE", "COPERTURA ATTUALE",
+            "DOCENTE CHE PUÒ ANTICIPARE", "MOTIVO DISPONIBILITÀ",
+            "SPOSTAMENTO PROPOSTO", "AZIONE"
         ])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -672,14 +725,23 @@ class AdvanceHourDialog(QDialog):
         self._populate_table()
 
     def _populate_table(self):
+        exclude_sos = self.chk_exclude_sostegno.isChecked()
         only_urgent = self.chk_only_urgent.isChecked()
         only_last = self.chk_only_last.isChecked()
+        only_ora_buca = self.chk_only_ora_buca.isChecked()
+        cls_filter = self.combo_class.currentText() if self.combo_class.currentIndex() > 0 else ""
 
         filtered = []
         for p in self.proposals:
+            if exclude_sos and p.get("is_sostegno"):
+                continue
             if only_urgent and p.get("current_tag") not in ("scoperta", "pagamento", "sostegno"):
                 continue
             if only_last and not p.get("is_last_hour"):
+                continue
+            if only_ora_buca and p.get("availability_type") != "ora_buca":
+                continue
+            if cls_filter and str(p.get("class")) != cls_filter:
                 continue
             filtered.append(p)
 

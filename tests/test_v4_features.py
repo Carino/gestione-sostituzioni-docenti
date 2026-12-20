@@ -745,6 +745,64 @@ class TestV43AdvanceHourProposals:
         assert dlg.table.item(0, 3).text() == "BIANCHI"
         dlg.close()
 
+    def test_advance_dialog_excludes_sostegno_candidates_and_filters_by_ora_buca_and_class(self):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+        from gestione_sostituzioni.qt_dialogs import AdvanceHourDialog
+
+        app = QApplication.instance() or QApplication([])
+        dm = DataManager()
+        dm.db_main = {
+            "3AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ALBERTI", "blocked": []},
+                    2: {"text": "ROSSI", "blocked": []},        # Scoperta
+                    5: {"text": "SORO GALLO", "blocked": []},   # SORO curricolare + GALLO sostegno
+                }
+            },
+            "4BENO": {
+                "LUNEDÌ": {
+                    1: {"text": "SORO", "blocked": []},         # SORO ha ora buca alla 2ª!
+                }
+            },
+        }
+        dm.db_sos = {
+            "GALLO": {
+                "_name": "GALLO",
+                "LUNEDÌ": {5: "3AENO"},
+            }
+        }
+
+        engine = SubstitutionEngine(dm)
+        engine.find_substitutions("LUNEDÌ", ["ROSSI"], ["ROSSI"], {}, [])
+
+        # Entrambi estratti ma GALLO marcato is_sostegno=True e SORO non marcato come compresenza curricolare
+        props = engine.last_advance_proposals
+        by_t = {p["teacher"]: p for p in props}
+        assert by_t["GALLO"]["is_sostegno"] is True
+        assert by_t["SORO"]["is_sostegno"] is False
+        assert by_t["SORO"]["is_compresenza"] is False
+
+        # In AdvanceHourDialog di default GALLO (sostegno) è escluso -> si vede solo SORO
+        dlg = AdvanceHourDialog(None, props, lambda *args: None)
+        assert dlg.chk_exclude_sostegno.isChecked() is True
+        assert dlg.table.rowCount() == 1
+        assert dlg.table.item(0, 3).text() == "SORO"
+
+        # Filtro 'Solo docenti già a scuola (ora buca)' mantiene SORO
+        dlg.chk_only_ora_buca.setChecked(True)
+        assert dlg.table.rowCount() == 1
+
+        # Se si toglie la spunta a 'Escludi docenti di sostegno', compaiono entrambi (se ora_buca disattivato)
+        dlg.chk_only_ora_buca.setChecked(False)
+        dlg.chk_exclude_sostegno.setChecked(False)
+        assert dlg.table.rowCount() == 2
+
+        dlg.close()
+
+
 
 
 

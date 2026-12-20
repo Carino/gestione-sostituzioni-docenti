@@ -1821,8 +1821,11 @@ class QtApp(QMainWindow):
                 btn_alt.clicked.connect(lambda _, ts=text_sub, st=sub_tag, r_i=row_idx: self._apply_substitute_to_row(r_i, ts, st))
                 self.side_alt_layout.addWidget(btn_alt)
 
-        # Cerca proposte di anticipo ora per questa classe e ora
-        adv_props = self.engine.last_advance_by_slot.get((cls_name, hour_num), [])
+        # Cerca proposte di anticipo ora per questa classe e ora (escludendo i docenti di sostegno)
+        adv_props = [
+            p for p in self.engine.last_advance_by_slot.get((cls_name, hour_num), [])
+            if not p.get("is_sostegno")
+        ]
         if adv_props:
             lbl_adv = QLabel("<b>⏩ Anticipo Ora Possibile (stessa classe):</b>")
             lbl_adv.setStyleSheet("color: #1D4ED8; font-size: 11.5px; margin-top: 8px; border: none;")
@@ -1892,8 +1895,9 @@ class QtApp(QMainWindow):
         self.side_alt_layout.addStretch()
 
     def _update_advance_proposals_badge(self):
-        """Aggiorna il pulsante/avviso delle proposte di anticipo ora nella barra superiore."""
-        props = getattr(self.engine, 'last_advance_proposals', []) or []
+        """Aggiorna il pulsante/avviso delle proposte di anticipo ora nella barra superiore (solo docenti curricolari)."""
+        all_props = getattr(self.engine, 'last_advance_proposals', []) or []
+        props = [p for p in all_props if not p.get("is_sostegno")]
         if not props:
             self.btn_advance_proposals.setVisible(False)
             return

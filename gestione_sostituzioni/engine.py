@@ -498,7 +498,9 @@ class SubstitutionEngine:
                 later_tokens = tokenize_cell(cell_later.get('text', ''))
                 if not later_tokens:
                     continue
-                is_compresenza = len(later_tokens) > 1 or bool(cell_later.get('blocked'))
+                # Conta i docenti curricolari (escludendo eventuali docenti di sostegno scritti nella stessa cella)
+                curric_tokens = [tk for tk in later_tokens if to_slug(tk) not in self.dm.db_sos]
+                is_compresenza = len(curric_tokens) > 1 or bool(cell_later.get('blocked'))
 
                 for t_name in later_tokens:
                     t_slug = to_slug(t_name)
@@ -507,6 +509,8 @@ class SubstitutionEngine:
                     dedup_key = (cls, h, t_slug, h_later)
                     if dedup_key in seen_keys:
                         continue
+
+                    is_sostegno_teacher = t_slug in self.dm.db_sos
 
                     # Il docente non deve essere assente/fuori sede/in permesso né all'ora h né all'ora h_later
                     if is_teacher_absent(t_slug, h) or is_teacher_absent(t_slug, h_later):
@@ -547,9 +551,10 @@ class SubstitutionEngine:
                         effect = f"Spostamento interno ({h_later}ª → {h}ª){sos_suffix}"
                         suggested_text = f"ANTICIPO ORA: {t_name} (anticipa la {h_later}ª ora)"
 
-                    # Priorità: 1) scoperta / pagamento / solo sostegno, 2) ultima ora, 3) docente singolo, 4) ora buca
+                    # Priorità: 1) curricolare prima di sostegno, 2) scoperta/pagamento/solo sostegno, 3) ultima ora, 4) singolo, 5) ora buca
                     tag_rank = {"scoperta": 0, "pagamento": 1, "sostegno": 2}.get(tag, 3)
                     priority_score = (
+                        1 if is_sostegno_teacher else 0,
                         tag_rank,
                         0 if is_last_hour else 1,
                         0 if not is_compresenza else 1,
@@ -567,6 +572,7 @@ class SubstitutionEngine:
                         "current_sub": res_txt,
                         "teacher": t_name,
                         "teacher_slug": t_slug,
+                        "is_sostegno": is_sostegno_teacher,
                         "from_hour": h_later,
                         "is_last_hour": is_last_hour,
                         "is_compresenza": is_compresenza,
