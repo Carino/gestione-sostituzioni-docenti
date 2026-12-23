@@ -84,6 +84,40 @@ class DatabaseHandler:
                             confirmed_at TEXT,
                             off_site_text TEXT DEFAULT ''
                         )''')
+            c.execute('''CREATE TABLE IF NOT EXISTS draft_plans (
+                            date TEXT PRIMARY KEY,
+                            day_name TEXT,
+                            absent_text TEXT DEFAULT '',
+                            off_site_text TEXT DEFAULT '',
+                            short_text TEXT DEFAULT '',
+                            classes_text TEXT DEFAULT '',
+                            filter_text TEXT DEFAULT '',
+                            rows_json TEXT DEFAULT '[]',
+                            saved_at TEXT DEFAULT ''
+                        )''')
+            c.execute('''CREATE TABLE IF NOT EXISTS long_absences (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            teacher_slug TEXT NOT NULL,
+                            teacher_name TEXT NOT NULL,
+                            start_date TEXT NOT NULL,
+                            return_date TEXT NOT NULL,
+                            reason TEXT DEFAULT 'Malattia',
+                            substitute_name TEXT DEFAULT '',
+                            substitute_start_date TEXT DEFAULT '',
+                            notes TEXT DEFAULT ''
+                        )''')
+            c.execute('''CREATE TABLE IF NOT EXISTS short_leave_debts (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            teacher_slug TEXT NOT NULL,
+                            teacher_name TEXT NOT NULL,
+                            leave_date TEXT NOT NULL,
+                            hours_taken INTEGER NOT NULL,
+                            hours_recovered INTEGER DEFAULT 0,
+                            due_date TEXT NOT NULL,
+                            notes TEXT DEFAULT '',
+                            recovery_log_json TEXT DEFAULT '[]',
+                            UNIQUE(teacher_slug, leave_date)
+                        )''')
             try:
                 c.execute("ALTER TABLE daily_stats ADD COLUMN details TEXT")
             except Exception:
@@ -156,6 +190,90 @@ class DatabaseHandler:
         """Elimina un prospetto dallo storico."""
         with self.get_connection() as conn:
             conn.execute("DELETE FROM confirmed_plans WHERE date = ?", (date_str,))
+            conn.commit()
+
+    # ── BOZZE GIORNALIERE (v4.4) ─────────────────────────────────────────────
+
+    def save_draft_plan(
+        self,
+        date_str: str,
+        day_name: str,
+        absent_text: str,
+        off_site_text: str,
+        short_text: str,
+        classes_text: str,
+        filter_text: str,
+        rows: List[Tuple[Any, ...]],
+    ):
+        """Salva una bozza di prospetto per la data specificata (senza toccare storico né recuperi)."""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        rows_json = json.dumps(rows, ensure_ascii=False)
+        with self.get_connection() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO draft_plans
+                   (date, day_name, absent_text, off_site_text, short_text, classes_text, filter_text, rows_json, saved_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (date_str, day_name, absent_text, off_site_text, short_text, classes_text, filter_text, rows_json, now_str)
+            )
+            conn.commit()
+        logger.info(f"Bozza salvata per {date_str} ({day_name}): {len(rows)} righe")
+
+    def get_draft_plan(self, date_str: str) -> Optional[Dict[str, Any]]:
+        """Restituisce la bozza salvata per la data specificata, oppure None."""
+        with self.get_connection() as conn:
+            r = conn.execute(
+                """SELECT date, day_name, absent_text, off_site_text, short_text, classes_text, filter_text, rows_json, saved_at
+                   FROM draft_plans WHERE date = ?""",
+                (date_str,)
+            ).fetchone()
+        if not r:
+            return None
+        try:
+            rows = json.loads(r[7]) if r[7] else []
+        except Exception:
+            rows = []
+        return {
+            "date": r[0],
+            "day_name": r[1] or "",
+            "absent_text": r[2] or "",
+            "off_site_text": r[3] or "",
+            "short_text": r[4] or "",
+            "classes_text": r[5] or "",
+            "filter_text": r[6] or "",
+            "rows": rows,
+            "saved_at": r[8] or "",
+        }
+
+    def get_all_draft_plans(self) -> List[Dict[str, Any]]:
+        """Restituisce tutte le bozze salvate, ordinate per data."""
+        with self.get_connection() as conn:
+            rows_db = conn.execute(
+                """SELECT date, day_name, absent_text, off_site_text, short_text, classes_text, filter_text, rows_json, saved_at
+                   FROM draft_plans ORDER BY date ASC"""
+            ).fetchall()
+        out = []
+        for r in rows_db:
+            try:
+                rows = json.loads(r[7]) if r[7] else []
+            except Exception:
+                rows = []
+            out.append({
+                "date": r[0],
+                "day_name": r[1] or "",
+                "absent_text": r[2] or "",
+                "off_site_text": r[3] or "",
+                "short_text": r[4] or "",
+                "classes_text": r[5] or "",
+                "filter_text": r[6] or "",
+                "rows": rows,
+                "saved_at": r[8] or "",
+            })
+        return out
+
+    def delete_draft_plan(self, date_str: str):
+        """Elimina la bozza per la data specificata."""
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM draft_plans WHERE date = ?", (date_str,))
             conn.commit()
 
     def get_historical_substitute_usage(self) -> Tuple[Dict[str, int], Dict[str, int]]:
@@ -329,6 +447,306 @@ class DatabaseHandler:
         except Exception as e:
             logger.error(f"Errore caricamento stato dal database: {e}", exc_info=True)
             return False
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        """Legge una preferenza dalla tabella settings."""
+        try:
+            with self.get_connection() as conn:
+                row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+                return row[0] if row and row[0] is not None else default
+        except Exception:
+            return default
+
+    def set_setting(self, key: str, value: str):
+        """Salva una preferenza nella tabella settings."""
+        with self.get_connection() as conn:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+            conn.commit()
+
+    # ── ASSENZE PLURIGIORNALIERE & SUPPLENTI NOMINATI (v4.4) ─────────────────
+
+    def save_long_absence(
+        self,
+        teacher_slug: str,
+        teacher_name: str,
+        start_date: str,
+        return_date: str,
+        reason: str = "Malattia",
+        substitute_name: str = "",
+        substitute_start_date: str = "",
+        notes: str = "",
+        record_id: Optional[int] = None,
+    ) -> int:
+        """Inserisce o aggiorna un'assenza plurigiornaliera."""
+        with self.get_connection() as conn:
+            c = conn.cursor()
+            if record_id is not None:
+                c.execute(
+                    """UPDATE long_absences
+                       SET teacher_slug=?, teacher_name=?, start_date=?, return_date=?,
+                           reason=?, substitute_name=?, substitute_start_date=?, notes=?
+                       WHERE id=?""",
+                    (teacher_slug, teacher_name, start_date, return_date,
+                     reason, substitute_name.strip(), substitute_start_date.strip(), notes.strip(), record_id)
+                )
+                conn.commit()
+                return record_id
+            else:
+                c.execute(
+                    """INSERT INTO long_absences
+                       (teacher_slug, teacher_name, start_date, return_date, reason,
+                        substitute_name, substitute_start_date, notes)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (teacher_slug, teacher_name, start_date, return_date,
+                     reason, substitute_name.strip(), substitute_start_date.strip(), notes.strip())
+                )
+                conn.commit()
+                return int(c.lastrowid)
+
+    def get_long_absences(self) -> List[Dict[str, Any]]:
+        """Restituisce tutte le assenze plurigiornaliere ordinate per data di rientro decrescente."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """SELECT id, teacher_slug, teacher_name, start_date, return_date,
+                          reason, substitute_name, substitute_start_date, notes
+                   FROM long_absences ORDER BY start_date DESC, teacher_name ASC"""
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "teacher_slug": r[1],
+                "teacher_name": r[2],
+                "start_date": r[3],
+                "return_date": r[4],
+                "reason": r[5] or "",
+                "substitute_name": r[6] or "",
+                "substitute_start_date": r[7] or "",
+                "notes": r[8] or "",
+            }
+            for r in rows
+        ]
+
+    def get_active_long_absences_for_date(self, target_date: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        Restituisce due liste per la data specificata (start_date <= target_date < return_date):
+        - to_substitute: assenze plurigiornaliere SENZA supplente attivo in quella data
+        - covered_by_sub: assenze plurigiornaliere COPERTE da supplente esterno in quella data
+        """
+        to_substitute: List[Dict[str, Any]] = []
+        covered_by_sub: List[Dict[str, Any]] = []
+        for rec in self.get_long_absences():
+            if rec["start_date"] <= target_date < rec["return_date"]:
+                sub_name = rec["substitute_name"].strip()
+                sub_start = rec["substitute_start_date"].strip()
+                if sub_name and (not sub_start or target_date >= sub_start):
+                    covered_by_sub.append(rec)
+                else:
+                    to_substitute.append(rec)
+        return to_substitute, covered_by_sub
+
+    def delete_long_absence(self, record_id: int):
+        """Elimina un'assenza plurigiornaliera dal registro."""
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM long_absences WHERE id = ?", (record_id,))
+            conn.commit()
+
+    # ── REGISTRO RECUPERO PERMESSI BREVI — ART. 16 CCNL SCUOLA (v4.4) ────────
+
+    def upsert_short_leave_debt(
+        self,
+        teacher_slug: str,
+        teacher_name: str,
+        leave_date: str,
+        hours_taken: int,
+        due_date: Optional[str] = None,
+        hours_recovered: Optional[int] = None,
+        notes: str = "",
+        record_id: Optional[int] = None,
+    ) -> int:
+        """Inserisce o aggiorna un permesso breve nel registro recuperi."""
+        from .utils import compute_ccnl_recovery_due_date
+        eff_due = (due_date or "").strip() or compute_ccnl_recovery_due_date(leave_date)
+        h_taken = max(1, int(hours_taken))
+        with self.get_connection() as conn:
+            c = conn.cursor()
+            if record_id is not None:
+                h_rec = max(0, int(hours_recovered or 0))
+                c.execute(
+                    """UPDATE short_leave_debts
+                       SET teacher_slug=?, teacher_name=?, leave_date=?, hours_taken=?,
+                           hours_recovered=?, due_date=?, notes=?
+                       WHERE id=?""",
+                    (teacher_slug, teacher_name, leave_date, h_taken, min(h_rec, h_taken), eff_due, notes.strip(), record_id)
+                )
+                conn.commit()
+                return record_id
+
+            existing = c.execute(
+                "SELECT id, hours_recovered FROM short_leave_debts WHERE teacher_slug = ? AND leave_date = ?",
+                (teacher_slug, leave_date)
+            ).fetchone()
+            if existing:
+                rec_id, prev_rec = existing
+                h_rec = int(hours_recovered) if hours_recovered is not None else int(prev_rec or 0)
+                c.execute(
+                    """UPDATE short_leave_debts
+                       SET teacher_name=?, hours_taken=?, hours_recovered=?, due_date=?, notes=CASE WHEN ?!='' THEN ? ELSE notes END
+                       WHERE id=?""",
+                    (teacher_name, h_taken, min(max(0, h_rec), h_taken), eff_due, notes.strip(), notes.strip(), rec_id)
+                )
+                conn.commit()
+                return int(rec_id)
+            else:
+                h_rec = max(0, int(hours_recovered or 0))
+                c.execute(
+                    """INSERT INTO short_leave_debts
+                       (teacher_slug, teacher_name, leave_date, hours_taken, hours_recovered, due_date, notes, recovery_log_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, '[]')""",
+                    (teacher_slug, teacher_name, leave_date, h_taken, min(h_rec, h_taken), eff_due, notes.strip())
+                )
+                conn.commit()
+                return int(c.lastrowid)
+
+    def get_short_leave_debts(self, ref_date: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Restituisce tutti i permessi brevi con stato calcolato rispetto a ref_date (default oggi):
+        RECUPERATO | SCADUTO | IN_SCADENZA (<=7gg) | DA_RECUPERARE
+        """
+        ref_str = ref_date or datetime.now().strftime("%Y-%m-%d")
+        try:
+            ref_dt = datetime.strptime(ref_str, "%Y-%m-%d")
+        except Exception:
+            ref_dt = datetime.now()
+
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """SELECT id, teacher_slug, teacher_name, leave_date, hours_taken,
+                          hours_recovered, due_date, notes, recovery_log_json
+                   FROM short_leave_debts ORDER BY due_date ASC, leave_date ASC"""
+            ).fetchall()
+
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            h_taken = int(r[4] or 0)
+            h_rec = int(r[5] or 0)
+            remaining = max(0, h_taken - h_rec)
+            due_str = r[6] or ""
+            try:
+                log_items = json.loads(r[8]) if r[8] else []
+            except Exception:
+                log_items = []
+
+            if remaining == 0:
+                status = "RECUPERATO"
+            elif due_str and ref_str > due_str:
+                status = "SCADUTO"
+            else:
+                try:
+                    due_dt = datetime.strptime(due_str, "%Y-%m-%d")
+                    status = "IN_SCADENZA" if (due_dt - ref_dt).days <= 7 else "DA_RECUPERARE"
+                except Exception:
+                    status = "DA_RECUPERARE"
+
+            out.append({
+                "id": r[0],
+                "teacher_slug": r[1],
+                "teacher_name": r[2],
+                "leave_date": r[3],
+                "hours_taken": h_taken,
+                "hours_recovered": h_rec,
+                "hours_remaining": remaining,
+                "due_date": due_str,
+                "status": status,
+                "notes": r[7] or "",
+                "recovery_log": log_items,
+            })
+        return out
+
+    def get_active_recovery_credits_map(self, ref_date: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """
+        Restituisce una mappa {teacher_slug: {'name': ..., 'remaining': int, 'earliest_due': 'YYYY-MM-DD'}}
+        per tutti i docenti con ore di permesso breve ancora da recuperare e NON scadute alla data ref_date.
+        """
+        debts = self.get_short_leave_debts(ref_date=ref_date)
+        credits: Dict[str, Dict[str, Any]] = {}
+        for d in debts:
+            if d["hours_remaining"] > 0 and d["status"] in ("DA_RECUPERARE", "IN_SCADENZA"):
+                slug = d["teacher_slug"]
+                if slug not in credits:
+                    credits[slug] = {
+                        "name": d["teacher_name"],
+                        "remaining": d["hours_remaining"],
+                        "earliest_due": d["due_date"],
+                    }
+                else:
+                    credits[slug]["remaining"] += d["hours_remaining"]
+                    if d["due_date"] < credits[slug]["earliest_due"]:
+                        credits[slug]["earliest_due"] = d["due_date"]
+        return credits
+
+    def record_short_leave_recovery(
+        self,
+        teacher_slug: str,
+        hours_count: int = 1,
+        recovery_date: Optional[str] = None,
+        detail: str = "",
+        record_id: Optional[int] = None,
+    ) -> int:
+        """
+        Scala `hours_count` ore dal debito più prossimo alla scadenza (FIFO) di `teacher_slug`
+        (oppure dal record specifico `record_id` se indicato). Restituisce le ore effettivamente scalate.
+        """
+        rec_date = recovery_date or datetime.now().strftime("%Y-%m-%d")
+        to_deduct = max(1, int(hours_count))
+        deducted = 0
+
+        with self.get_connection() as conn:
+            c = conn.cursor()
+            if record_id is not None:
+                rows = c.execute(
+                    "SELECT id, hours_taken, hours_recovered, recovery_log_json FROM short_leave_debts WHERE id = ?",
+                    (record_id,)
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    """SELECT id, hours_taken, hours_recovered, recovery_log_json
+                       FROM short_leave_debts
+                       WHERE teacher_slug = ? AND hours_recovered < hours_taken AND due_date >= ?
+                       ORDER BY due_date ASC, leave_date ASC""",
+                    (teacher_slug, rec_date)
+                ).fetchall()
+
+            for r in rows:
+                if to_deduct <= 0:
+                    break
+                r_id, h_taken, h_rec, log_str = r
+                rem = max(0, int(h_taken) - int(h_rec))
+                if rem <= 0:
+                    continue
+                step = min(rem, to_deduct)
+                try:
+                    log_items = json.loads(log_str) if log_str else []
+                except Exception:
+                    log_items = []
+                # Evita duplicazioni identiche nello stesso giorno/dettaglio
+                entry = {"date": rec_date, "hours": step, "detail": detail}
+                if detail and any(x.get("date") == rec_date and x.get("detail") == detail for x in log_items):
+                    continue
+                log_items.append(entry)
+                c.execute(
+                    "UPDATE short_leave_debts SET hours_recovered = ?, recovery_log_json = ? WHERE id = ?",
+                    (int(h_rec) + step, json.dumps(log_items, ensure_ascii=False), r_id)
+                )
+                to_deduct -= step
+                deducted += step
+            conn.commit()
+        return deducted
+
+    def delete_short_leave_debt(self, record_id: int):
+        """Elimina una voce dal registro recuperi permessi brevi."""
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM short_leave_debts WHERE id = ?", (record_id,))
+            conn.commit()
 
     def export_db(self, destination_path: str):
         """Esporta il database su un file esterno."""

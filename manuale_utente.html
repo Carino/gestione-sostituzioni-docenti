@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manuale Utente - Gestione Sostituzioni 3.3</title>
+    <title>Manuale Utente - Gestione Sostituzioni 4.6</title>
     <style>
         :root {
             --primary: #1565C0;
@@ -264,7 +264,7 @@
     <header class="header">
         <h1>I.P.S.A.R. - I.P.S.E.O.A. Alberghiero Sassari</h1>
         <p>Manuale Utente Ufficiale — Applicazione Gestione Sostituzioni Docenti</p>
-        <div class="version-badge">Versione 4.3 (PySide6) • Aggiornato al 20 Dicembre 2026</div>
+        <div class="version-badge">Versione 4.6 (PySide6) • Aggiornato al 23 Dicembre 2026</div>
     </header>
 
     <div class="container">
@@ -281,7 +281,7 @@
                 <li><a href="#menu-interattivo">6. Menu Contestuale (Tasto Destro) e Pannello Alternative</a></li>
                 <li><a href="#esportazione">7. Esportazione (Word, PDF, Excel)</a></li>
                 <li><a href="#database">8. Gestione Database, Storico e Backup</a></li>
-                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.3</a></li>
+                <li><a href="#novita-v4">⭐ 9. Novità e Aggiornamenti Versione 4.6</a></li>
             </ul>
         </nav>
 
@@ -580,9 +580,33 @@
             </ul>
         </section>
 
-        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.3 -->
+        <!-- SEZIONE 9: NOVITÀ VERSIONE 4.6 -->
         <section id="novita-v4" class="card" style="border: 2px solid var(--primary); background: #FCFDFE;">
-            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.3 (20 Dicembre 2026)</h2>
+            <h2>⭐ 9. Novità e Aggiornamenti Versione 4.6 (23 Dicembre 2026)</h2>
+            <p>La <strong>Versione 4.6</strong> integra i registri operativi per le assenze prolungate e il recupero dei permessi brevi secondo il CCNL Scuola, insieme alla gestione delle bozze giornaliere con ricalcolo incrementale e colonna <strong>BLOCCO</strong>:</p>
+            <ul>
+                <li><strong>📆 Registro Assenze Plurigiornaliere e Supplenti Nominati:</strong> consente di registrare una sola volta malattie, aspettative o congedi con data di inizio, <strong>data di rientro in servizio</strong>, motivo ed eventuale <strong>supplente nominato</strong> (con data di decorrenza). Selezionando qualsiasi data nella schermata <em>Oggi</em>:
+                    <ul>
+                        <li>i docenti assenti <em>senza supplente attivo</em> vengono <strong>pre-caricati automaticamente</strong> nel box rosso <em>Docenti Assenti</em>;</li>
+                        <li>dalla data in cui il supplente prende servizio, la <strong>sostituzione interna viene interrotta automaticamente</strong> (senza consumare potenziamenti o disposizioni), mantenendo comunque il docente assente bloccato e regolarmente conteggiato nelle statistiche delle assenze.</li>
+                    </ul>
+                </li>
+                <li><strong>⏱️ Registro Recupero Permessi Brevi (ex Art. 16 CCNL Scuola):</strong> registra automaticamente i permessi brevi alla conferma del prospetto (con possibilità di inserimento/modifica manuale e scarico manuale <code>-1h</code>), calcolando la scadenza di recupero entro i <strong>due mesi lavorativi successivi a quello di fruizione</strong>.
+                    <ul>
+                        <li><strong>Priorità configurabile e criterio di contiguità oraria:</strong> di default i docenti a debito vengono proposti come <code>🔄 RECUPERO PERMESSO</code> <strong>prima del Potenziamento e prima delle Ore a Pagamento</strong>, dando precedenza a chi ha un'<strong>ora buca interna</strong> (già a scuola) e in subordine a chi ha l'<strong>ora immediatamente precedente o successiva</strong> al proprio orario (<em>1h prima dell'inizio</em> o <em>1h dopo la fine</em>). Le ore isolate/lontane (es. 1ª ora per chi entra alla 4ª) e i giorni liberi vengono <strong>esclusi automaticamente</strong>. Dalla barra del registro è sempre possibile cambiare la priorità (<em>Dopo Potenziamento</em> oppure <em>Solo manuale nel Pannello Destro</em>).</li>
+                        <li><strong>Aggiornamento automatico stati e scarico:</strong> confermando un prospetto con un <code>RECUPERO PERMESSO</code>, l'ora viene scalata automaticamente dal debito più prossimo alla scadenza; i debiti non recuperati entro la data di scadenza passano automaticamente allo stato <strong>🔴 Scaduto</strong>. È inoltre disponibile l'esportazione in Excel del registro completo.</li>
+                    </ul>
+                </li>
+                <li><strong>📝 Salva in Bozza e Ricalcolo Incrementale con Blocco Modifiche (🔒):</strong> ideale per preparare il prospetto del giorno successivo già il pomeriggio prima.
+                    <ul>
+                        <li>Cliccando <strong>📝 Salva Bozza</strong>, vengono salvati tutti i 4 riquadri, il filtro e la tabella <em>senza</em> toccare lo storico confermato né il registro recuperi.</li>
+                        <li>Ogni modifica manuale in tabella (scelta di un altro sostituto, note come <code>LA CLASSE ENTRA ALLA 2ª ORA</code> / <code>ESCE ALLE 13,10</code>, anticipi ora) viene <strong>bloccata automaticamente</strong> e resa subito riconoscibile nella nuova colonna <strong>BLOCCO</strong> tramite icone vettoriali ad alto contrasto: <strong>lucchetto chiuso blu (<code>Bloccata</code>)</strong> su sfondo azzurro chiaro oppure <strong>lucchetto aperto grigio (<code>Libera</code>)</strong>. Un singolo clic sulla cella <em>BLOCCO</em> (o dal menu tasto destro) consente di bloccare o sbloccare istantaneamente qualsiasi riga.</li>
+                        <li>La mattina dopo, la bozza viene <strong>ricaricata automaticamente</strong> per quella data: aggiungendo solo i nuovi assenti della mattina e premendo <strong>▶ PROCEDI</strong>, le righe bloccate restano <strong>intatte</strong>, i sostituti già assegnati in bozza vengono prenotati per evitare sovrapposizioni, e se un sostituto assegnato in bozza chiama malato la mattina il programma mostra un <strong>avviso di conflitto</strong> e ricalcola solo quella riga. Alla <em>Conferma Prospetto</em> la bozza viene promossa a definitiva.</li>
+                    </ul>
+                </li>
+            </ul>
+
+            <h3>Archivio Novità Versione 4.3 (20 Dicembre 2026)</h3>
             <p>La <strong>Versione 4.3</strong> introduce il sistema intelligente di segnalazione degli <strong>Anticipi Ora</strong> per ottimizzare ulteriormente la copertura delle classi scoperte o a pagamento:</p>
             <ul>
                 <li><strong>⏩ Rilevamento Automatico Proposte di Anticipo Ora:</strong> per ogni ora da coprire, il motore incrocia l'orario della classe con gli impegni completi di ciascun docente della stessa classe previsto nelle ore successive (curricolare, personale, sostegno, alternativa e disposizioni). Segnala i docenti liberi all'ora scoperta distinguendo <strong>🟢 Ora buca (già a scuola)</strong> e <strong>🔵 Inizia le lezioni dopo</strong>, con priorità all'<strong>ultima ora della classe</strong> per consentire l'uscita anticipata.</li>
@@ -631,7 +655,7 @@
     </div>
 
     <footer class="footer">
-        <p><strong>Gestione Sostituzioni 4.3 (PySide6)</strong> — Software per Istituti Scolastici</p>
+        <p><strong>Gestione Sostituzioni 4.6 (PySide6)</strong> — Software per Istituti Scolastici</p>
         <p>© 2026 Mario Carta • Tutti i diritti riservati</p>
     </footer>
 

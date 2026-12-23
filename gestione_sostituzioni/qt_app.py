@@ -1,9 +1,10 @@
 """
 gestione_sostituzioni.qt_app
-Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.3.
+Interfaccia Grafica Professionale PySide6 (Qt 6) per Gestione Sostituzioni v4.6.
 Organizzata con sidebar di navigazione, percorso giornaliero guidato,
-pannello laterale interattivo delle alternative, proposte di anticipo ora,
-archivio storico e statistiche.
+registro assenze plurigiornaliere con supplenti nominati, registro recupero permessi brevi
+(Art. 16 CCNL Scuola), pannello laterale interattivo delle alternative,
+proposte di anticipo ora, archivio storico e statistiche.
 """
 
 import os
@@ -13,8 +14,8 @@ import logging
 from datetime import datetime
 from typing import Dict, List, Tuple, Any, Optional
 
-from PySide6.QtCore import Qt, QDate, QTime, QTimer
-from PySide6.QtGui import QIcon, QFont, QColor, QBrush, QAction, QKeySequence
+from PySide6.QtCore import Qt, QDate, QTime, QTimer, QRectF
+from PySide6.QtGui import QIcon, QFont, QColor, QBrush, QAction, QKeySequence, QPixmap, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGridLayout, QStackedWidget, QPushButton, QLabel, QLineEdit,
@@ -35,7 +36,8 @@ from .exporters import (
 )
 from .qt_dialogs import (
     QtEditorDialog, AboutDialog, GuideDialog, WordExportModeDialog,
-    TeacherSelectionDialog, EditSubstituteDialog, AdvanceHourDialog
+    TeacherSelectionDialog, EditSubstituteDialog, AdvanceHourDialog,
+    LongAbsenceDialog, ShortLeaveDebtDialog
 )
 
 logger = logging.getLogger("GestioneSostituzioni.QtApp")
@@ -342,7 +344,7 @@ class DropFileBox(QFrame):
 
 
 class QtApp(QMainWindow):
-    """Finestra principale dell'applicazione Gestione Sostituzioni v4.3."""
+    """Finestra principale dell'applicazione Gestione Sostituzioni v4.6."""
 
     def __init__(self):
         super().__init__()
@@ -364,6 +366,12 @@ class QtApp(QMainWindow):
         self.file_boxes: Dict[str, DropFileBox] = {}
         self._populating_table: bool = False
         self._updating_cell: bool = False
+        self._today_covered_by_sub_slugs: set = set()
+        self._auto_loaded_long_abs_names: set = set()
+        self._locked_rows: Dict[Tuple[str, int], Tuple[Any, ...]] = {}
+        self._loading_draft: bool = False
+        self._icon_locked: QIcon = self._make_lock_icon(True)
+        self._icon_unlocked: QIcon = self._make_lock_icon(False)
 
         self.setup_icons()
         self.setup_menu_bar()
@@ -374,6 +382,8 @@ class QtApp(QMainWindow):
 
         self.refresh_all_data_views()
         self.update_stats_display()
+        self._load_draft_for_selected_date()
+        self._sync_long_absences_for_selected_date(auto_fill=True)
 
         logger.info(f"Gestione Sostituzioni v{Configuration.APP_VERSION} avviata con successo in PySide6")
 
@@ -466,11 +476,15 @@ class QtApp(QMainWindow):
 
         self.btn_nav_today = self._create_nav_btn("📅  Oggi (Sostituzioni)", 0)
         self.btn_nav_data = self._create_nav_btn("🗂  Orari e Dati (6)", 1)
-        self.btn_nav_history = self._create_nav_btn("🕘  Storico Prospetti", 2)
-        self.btn_nav_stats = self._create_nav_btn("📊  Statistiche Assenze", 3)
+        self.btn_nav_long_abs = self._create_nav_btn("📆  Assenze Plurigiorni", 2)
+        self.btn_nav_recovery = self._create_nav_btn("⏱️  Recupero Permessi", 3)
+        self.btn_nav_history = self._create_nav_btn("🕘  Storico Prospetti", 4)
+        self.btn_nav_stats = self._create_nav_btn("📊  Statistiche Assenze", 5)
 
         s_layout.addWidget(self.btn_nav_today)
         s_layout.addWidget(self.btn_nav_data)
+        s_layout.addWidget(self.btn_nav_long_abs)
+        s_layout.addWidget(self.btn_nav_recovery)
         s_layout.addWidget(self.btn_nav_history)
         s_layout.addWidget(self.btn_nav_stats)
 
@@ -494,11 +508,15 @@ class QtApp(QMainWindow):
         self.stacked = QStackedWidget()
         self.page_today = self._create_page_today()
         self.page_data = self._create_page_data()
+        self.page_long_abs = self._create_page_long_absences()
+        self.page_recovery = self._create_page_short_leave_debts()
         self.page_history = self._create_page_history()
         self.page_stats = self._create_page_stats()
 
         self.stacked.addWidget(self.page_today)
         self.stacked.addWidget(self.page_data)
+        self.stacked.addWidget(self.page_long_abs)
+        self.stacked.addWidget(self.page_recovery)
         self.stacked.addWidget(self.page_history)
         self.stacked.addWidget(self.page_stats)
 
@@ -516,9 +534,15 @@ class QtApp(QMainWindow):
 
     def _switch_page(self, index: int):
         self.stacked.setCurrentIndex(index)
-        if index == 2:
-            self.refresh_history_table()
+        if index == 0:
+            self._sync_long_absences_for_selected_date(auto_fill=True)
+        elif index == 2:
+            self.refresh_long_absences_table()
         elif index == 3:
+            self.refresh_recovery_table()
+        elif index == 4:
+            self.refresh_history_table()
+        elif index == 5:
             self.update_stats_display()
 
     # ── PAGINA 1: OGGI (CALCOLO SOSTITUZIONI) ───────────────────────────────
@@ -573,6 +597,60 @@ class QtApp(QMainWindow):
         tb_layout.addWidget(btn_clear)
 
         layout.addWidget(top_bar)
+
+        # Banner informativo Assenze Plurigiornaliere / Supplenti attivi nella data selezionata
+        self.long_abs_banner = QFrame()
+        self.long_abs_banner.setObjectName("LongAbsBanner")
+        self.long_abs_banner.setStyleSheet("""
+            QFrame#LongAbsBanner {
+                background-color: #FEF3C7;
+                border: 1px solid #F59E0B;
+                border-radius: 6px;
+            }
+        """)
+        lb_lay = QHBoxLayout(self.long_abs_banner)
+        lb_lay.setContentsMargins(10, 5, 10, 5)
+        lb_lay.setSpacing(8)
+        self.lbl_long_abs_info = QLabel("")
+        self.lbl_long_abs_info.setStyleSheet("color: #92400E; font-size: 12px; font-weight: 600; border: none; background: transparent;")
+        self.lbl_long_abs_info.setWordWrap(True)
+        lb_lay.addWidget(self.lbl_long_abs_info, 1)
+        btn_manage_long = QPushButton("📆 Gestisci Registro")
+        btn_manage_long.setObjectName("SecondaryBtn")
+        btn_manage_long.setCursor(Qt.PointingHandCursor)
+        btn_manage_long.setFixedHeight(24)
+        btn_manage_long.setStyleSheet("padding: 1px 10px; font-size: 11px;")
+        btn_manage_long.clicked.connect(lambda: (self.btn_nav_long_abs.setChecked(True), self._switch_page(2)))
+        lb_lay.addWidget(btn_manage_long)
+        self.long_abs_banner.setVisible(False)
+        layout.addWidget(self.long_abs_banner)
+
+        # Banner informativo Bozza Salvata per la data selezionata
+        self.draft_banner = QFrame()
+        self.draft_banner.setObjectName("DraftBanner")
+        self.draft_banner.setStyleSheet("""
+            QFrame#DraftBanner {
+                background-color: #EFF6FF;
+                border: 1px solid #3B82F6;
+                border-radius: 6px;
+            }
+        """)
+        db_lay = QHBoxLayout(self.draft_banner)
+        db_lay.setContentsMargins(10, 5, 10, 5)
+        db_lay.setSpacing(8)
+        self.lbl_draft_info = QLabel("")
+        self.lbl_draft_info.setStyleSheet("color: #1E3A8A; font-size: 12px; font-weight: 600; border: none; background: transparent;")
+        self.lbl_draft_info.setWordWrap(True)
+        db_lay.addWidget(self.lbl_draft_info, 1)
+        btn_discard_draft = QPushButton("🗑️ Scarta Bozza")
+        btn_discard_draft.setObjectName("DangerBtn")
+        btn_discard_draft.setCursor(Qt.PointingHandCursor)
+        btn_discard_draft.setFixedHeight(24)
+        btn_discard_draft.setStyleSheet("padding: 1px 10px; font-size: 11px;")
+        btn_discard_draft.clicked.connect(self.discard_current_draft)
+        db_lay.addWidget(btn_discard_draft)
+        self.draft_banner.setVisible(False)
+        layout.addWidget(self.draft_banner)
 
         # Quattro Riquadri Immissione Giornaliera perfettamente allineati e simmetrici
         inputs_grid = QGridLayout()
@@ -635,6 +713,15 @@ class QtApp(QMainWindow):
         mid_bar.addWidget(self.lbl_count_pay)
         mid_bar.addWidget(self.lbl_count_uncovered)
 
+        self.lbl_count_locked = QLabel("🔒 0 bloccate")
+        self.lbl_count_locked.setProperty("class", "PillCounter")
+        self.lbl_count_locked.setStyleSheet("background-color: #DBEAFE; color: #1E40AF; font-weight: 700;")
+        self.lbl_count_locked.setToolTip(
+            "Numero di righe modificate/bloccate manualmente: verranno preservate intatte anche cliccando PROCEDI"
+        )
+        self.lbl_count_locked.setVisible(False)
+        mid_bar.addWidget(self.lbl_count_locked)
+
         self.btn_advance_proposals = QPushButton("⏩ Proposte Anticipo (0)")
         self.btn_advance_proposals.setCursor(Qt.PointingHandCursor)
         self.btn_advance_proposals.setToolTip(
@@ -659,16 +746,20 @@ class QtApp(QMainWindow):
         # Splitter orizzontale: Tabella Risultati (sinistra) + Pannello Alternative (destra)
         splitter = QSplitter(Qt.Horizontal)
 
-        # Tabella Risultati
-        self.tree = QTableWidget(0, 4)
-        self.tree.setHorizontalHeaderLabels(["CLASSE", "ORA", "SITUAZIONE", "SOSTITUZIONE ASSEGNATA"])
+        # Tabella Risultati (5 colonne: Classe, Ora, Situazione, Sostituzione, Stato Blocco)
+        self.tree = QTableWidget(0, 5)
+        self.tree.setHorizontalHeaderLabels(["CLASSE", "ORA", "SITUAZIONE", "SOSTITUZIONE ASSEGNATA", "BLOCCO"])
         self.tree.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tree.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
         self.tree.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.tree.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
+        self.tree.setColumnWidth(2, 320)
+        self.tree.setColumnWidth(4, 102)
+        if self.tree.horizontalHeaderItem(4):
+            self.tree.horizontalHeaderItem(4).setToolTip("Clicca sul lucchetto per bloccare o sbloccare la riga dal ricalcolo")
         self.tree.horizontalHeader().setSortIndicatorShown(True)
         self.tree.horizontalHeader().setSectionsClickable(True)
-        self.tree.setColumnWidth(2, 320)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tree.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed | QAbstractItemView.SelectedClicked)
@@ -678,6 +769,7 @@ class QtApp(QMainWindow):
         self.tree.customContextMenuRequested.connect(self._show_table_context_menu)
         self.tree.itemSelectionChanged.connect(self._on_table_selection_changed)
         self.tree.itemChanged.connect(self._on_table_item_changed)
+        self.tree.cellClicked.connect(self._on_table_cell_clicked)
         splitter.addWidget(self.tree)
 
         # Pannello laterale destro: Dettaglio ora e Alternative
@@ -688,9 +780,20 @@ class QtApp(QMainWindow):
 
         layout.addWidget(splitter, 1)
 
-        # Barra inferiore: Conferma prospetto + Azioni di Esportazione
+        # Barra inferiore: Salva Bozza + Conferma prospetto + Azioni di Esportazione
         bottom_bar = QHBoxLayout()
         bottom_bar.setSpacing(10)
+
+        btn_save_draft = QPushButton("📝  Salva Bozza")
+        btn_save_draft.setObjectName("SecondaryBtn")
+        btn_save_draft.setCursor(Qt.PointingHandCursor)
+        btn_save_draft.setStyleSheet("background-color: #EFF6FF; color: #1D4ED8; border: 1.5px solid #3B82F6; font-weight: 700; padding: 7px 14px; border-radius: 6px;")
+        btn_save_draft.setToolTip(
+            "Salva una bozza per la data selezionata (es. per preparare il lavoro del giorno dopo) "
+            "mantenendo le modifiche manuali senza toccare lo storico né il registro recuperi"
+        )
+        btn_save_draft.clicked.connect(self.save_current_draft)
+        bottom_bar.addWidget(btn_save_draft)
 
         btn_confirm_plan = QPushButton("✔  Conferma Prospetto Odierno")
         btn_confirm_plan.setObjectName("PrimaryGreenBtn")
@@ -1016,7 +1119,171 @@ class QtApp(QMainWindow):
         layout.addStretch()
         return page
 
-    # ── PAGINA 3: STORICO PROSPETTI ──────────────────────────────────────────
+    # ── PAGINA 3: ASSENZE PLURIGIORNALIERE & SUPPLENTI NOMINATI (v4.4) ──────
+
+    def _create_page_long_absences(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("<h1>📆 Registro Assenze Plurigiornaliere e Supplenti</h1>"))
+        hdr.addStretch()
+
+        btn_new = QPushButton("➕ Nuova Assenza Plurigiornaliera")
+        btn_new.setObjectName("PrimaryGreenBtn")
+        btn_new.setCursor(Qt.PointingHandCursor)
+        btn_new.clicked.connect(lambda: self._open_long_absence_dialog(None))
+        hdr.addWidget(btn_new)
+        layout.addLayout(hdr)
+
+        lbl_desc = QLabel(
+            "Registra malattie, aspettative o congedi prolungati con data di rientro ed eventuale supplente nominato. "
+            "Al cambio data in <b>Oggi</b>, i docenti scoperti vengono pre-caricati automaticamente; "
+            "dalla data di nomina del supplente la sostituzione interna viene interrotta in automatico."
+        )
+        lbl_desc.setWordWrap(True)
+        lbl_desc.setStyleSheet("color: #64748B; font-size: 12.5px;")
+        layout.addWidget(lbl_desc)
+
+        flt_bar = QHBoxLayout()
+        flt_bar.addWidget(QLabel("<b>Mostra:</b>"))
+        self.cb_long_abs_filter = QComboBox()
+        self.cb_long_abs_filter.addItems(["Attive oggi", "Tutte", "Future", "Concluse"])
+        self.cb_long_abs_filter.setFixedWidth(160)
+        self.cb_long_abs_filter.currentIndexChanged.connect(self.refresh_long_absences_table)
+        flt_bar.addWidget(self.cb_long_abs_filter)
+        flt_bar.addStretch()
+        layout.addLayout(flt_bar)
+
+        self.table_long_abs = QTableWidget(0, 8)
+        self.table_long_abs.setHorizontalHeaderLabels([
+            "DOCENTE", "DAL", "RIENTRO", "MOTIVO", "SUPPLENTE NOMINATO", "SUPPL. DAL", "STATO OGGI", "AZIONI"
+        ])
+        for ci in (1, 2, 5, 6, 7):
+            self.table_long_abs.horizontalHeader().setSectionResizeMode(ci, QHeaderView.ResizeToContents)
+        for ci in (0, 3, 4):
+            self.table_long_abs.horizontalHeader().setSectionResizeMode(ci, QHeaderView.Stretch)
+        self.table_long_abs.verticalHeader().setDefaultSectionSize(42)
+        self.table_long_abs.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table_long_abs.setSelectionBehavior(QAbstractItemView.SelectRows)
+        layout.addWidget(self.table_long_abs, 1)
+
+        return page
+
+    # ── PAGINA 4: REGISTRO RECUPERO PERMESSI BREVI — ART. 16 CCNL (v4.4) ────
+
+    def _create_page_short_leave_debts(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("<h1>⏱️ Registro Recupero Permessi Brevi (Art. 16 CCNL)</h1>"))
+        hdr.addStretch()
+
+        btn_new = QPushButton("➕ Inserisci Permesso")
+        btn_new.setObjectName("PrimaryGreenBtn")
+        btn_new.setCursor(Qt.PointingHandCursor)
+        btn_new.clicked.connect(lambda: self._open_short_leave_debt_dialog(None))
+        hdr.addWidget(btn_new)
+
+        if HAS_OPENPYXL:
+            btn_exp = QPushButton("📊 Esporta Registro Excel")
+            btn_exp.setObjectName("SecondaryBtn")
+            btn_exp.setCursor(Qt.PointingHandCursor)
+            btn_exp.clicked.connect(self.export_recovery_register_excel)
+            hdr.addWidget(btn_exp)
+
+        layout.addLayout(hdr)
+
+        lbl_desc = QLabel(
+            "Le ore di permesso breve fruite vengono registrate automaticamente alla conferma del prospetto "
+            "con scadenza ex <b>Art. 16 CCNL Scuola</b> (entro i <b>due mesi lavorativi successivi</b> a quello di fruizione). "
+            "Le ore recuperate tramite sostituzione vengono scalate in automatico; è sempre possibile modificare o registrare recuperi manuali."
+        )
+        lbl_desc.setWordWrap(True)
+        lbl_desc.setStyleSheet("color: #64748B; font-size: 12.5px;")
+        layout.addWidget(lbl_desc)
+
+        # Barra configurazione priorità + filtro stato
+        cfg_frame = QFrame()
+        cfg_frame.setObjectName("RecoveryConfigBar")
+        cfg_frame.setStyleSheet("""
+            QFrame#RecoveryConfigBar {
+                background-color: #F0F9FF;
+                border: 1px solid #BAE6FD;
+                border-radius: 8px;
+            }
+        """)
+        cfg_l = QHBoxLayout(cfg_frame)
+        cfg_l.setContentsMargins(12, 8, 12, 8)
+        cfg_l.setSpacing(12)
+
+        lbl_prio = QLabel("<b>Priorità nel Motore di Sostituzione:</b>")
+        lbl_prio.setStyleSheet("color: #0369A1; font-size: 12px; border: none; background: transparent;")
+        cfg_l.addWidget(lbl_prio)
+
+        self.cb_recovery_priority = QComboBox()
+        self.cb_recovery_priority.addItem("1. Prima del Potenziamento e prima del Pagamento (Default)", "before_pot")
+        self.cb_recovery_priority.addItem("2. Dopo il Potenziamento, prima delle Ore a Pagamento", "after_pot")
+        self.cb_recovery_priority.addItem("3. Solo manuale (proposto nel Pannello Laterale Destro)", "manual_only")
+        saved_prio = self.db.get_setting("recovery_priority", "before_pot")
+        idx_p = max(0, self.cb_recovery_priority.findData(saved_prio))
+        self.cb_recovery_priority.setCurrentIndex(idx_p)
+        self.cb_recovery_priority.setMinimumWidth(360)
+        self.cb_recovery_priority.currentIndexChanged.connect(self._on_recovery_priority_changed)
+        cfg_l.addWidget(self.cb_recovery_priority)
+
+        cfg_l.addStretch()
+
+        lbl_flt = QLabel("<b>Filtra:</b>")
+        lbl_flt.setStyleSheet("color: #334155; font-size: 12px; border: none; background: transparent;")
+        cfg_l.addWidget(lbl_flt)
+
+        self.cb_recovery_filter = QComboBox()
+        self.cb_recovery_filter.addItems(["Da recuperare / In scadenza", "Scaduti", "Recuperati", "Tutti"])
+        self.cb_recovery_filter.setFixedWidth(200)
+        self.cb_recovery_filter.currentIndexChanged.connect(self.refresh_recovery_table)
+        cfg_l.addWidget(self.cb_recovery_filter)
+
+        layout.addWidget(cfg_frame)
+
+        # Riepilogo KPI
+        kpi_bar = QHBoxLayout()
+        kpi_bar.setSpacing(8)
+        self.lbl_rec_tot_rem = QLabel("0 ore da recuperare")
+        self.lbl_rec_tot_rem.setProperty("class", "PillCounter")
+        self.lbl_rec_tot_rem.setStyleSheet("background-color: #E0F7FA; color: #006064; font-weight: 700;")
+        self.lbl_rec_expiring = QLabel("0 in scadenza")
+        self.lbl_rec_expiring.setProperty("class", "PillCounter")
+        self.lbl_rec_expiring.setStyleSheet("background-color: #FEF3C7; color: #92400E; font-weight: 700;")
+        self.lbl_rec_expired = QLabel("0 scadute")
+        self.lbl_rec_expired.setProperty("class", "PillCounter")
+        self.lbl_rec_expired.setStyleSheet("background-color: #FEE2E2; color: #991B1B; font-weight: 700;")
+        kpi_bar.addWidget(self.lbl_rec_tot_rem)
+        kpi_bar.addWidget(self.lbl_rec_expiring)
+        kpi_bar.addWidget(self.lbl_rec_expired)
+        kpi_bar.addStretch()
+        layout.addLayout(kpi_bar)
+
+        self.table_recovery = QTableWidget(0, 8)
+        self.table_recovery.setHorizontalHeaderLabels([
+            "DOCENTE", "DATA PERMESSO", "ORE FRUITE", "RECUPERATE", "RESIDUO", "SCADENZA (CCNL)", "STATO", "AZIONI"
+        ])
+        for ci in (1, 2, 3, 4, 5, 6, 7):
+            self.table_recovery.horizontalHeader().setSectionResizeMode(ci, QHeaderView.ResizeToContents)
+        self.table_recovery.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table_recovery.verticalHeader().setDefaultSectionSize(42)
+        self.table_recovery.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table_recovery.setSelectionBehavior(QAbstractItemView.SelectRows)
+        layout.addWidget(self.table_recovery, 1)
+
+        return page
+
+    # ── PAGINA 5: STORICO PROSPETTI ──────────────────────────────────────────
 
     def _create_page_history(self) -> QWidget:
         page = QWidget()
@@ -1034,9 +1301,40 @@ class QtApp(QMainWindow):
         hdr.addWidget(btn_refresh)
         layout.addLayout(hdr)
 
-        lbl_desc = QLabel("Consulta, ristampa o ricarica i prospetti delle supplenze precedentemente confermati.")
+        lbl_desc = QLabel("Consulta, ristampa o ricarica i prospetti delle supplenze precedentemente confermati o le bozze in lavorazione.")
         lbl_desc.setStyleSheet("color: #64748B; font-size: 13px;")
         layout.addWidget(lbl_desc)
+
+        # Sezione Bozze Salvate (visibile quando esistono bozze in lavorazione)
+        self.drafts_section = QFrame()
+        self.drafts_section.setObjectName("DraftsHistoryBox")
+        self.drafts_section.setStyleSheet("""
+            QFrame#DraftsHistoryBox {
+                background-color: #EFF6FF;
+                border: 1px solid #93C5FD;
+                border-radius: 8px;
+            }
+        """)
+        ds_l = QVBoxLayout(self.drafts_section)
+        ds_l.setContentsMargins(12, 10, 12, 10)
+        ds_l.setSpacing(6)
+        lbl_ds = QLabel("<b>📝 Bozze Salvate (in lavorazione — non ancora confermate):</b>")
+        lbl_ds.setStyleSheet("color: #1E3A8A; font-size: 13px; border: none; background: transparent;")
+        ds_l.addWidget(lbl_ds)
+
+        self.table_drafts = QTableWidget(0, 6)
+        self.table_drafts.setHorizontalHeaderLabels([
+            "DATA BOZZA", "GIORNO", "DOCENTI ASSENTI", "RIGHE / BLOCCATE", "SALVATA IL", "AZIONI"
+        ])
+        for ci in (0, 1, 3, 4, 5):
+            self.table_drafts.horizontalHeader().setSectionResizeMode(ci, QHeaderView.ResizeToContents)
+        self.table_drafts.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table_drafts.verticalHeader().setDefaultSectionSize(38)
+        self.table_drafts.setMaximumHeight(165)
+        self.table_drafts.setEditTriggers(QTableWidget.NoEditTriggers)
+        ds_l.addWidget(self.table_drafts)
+        self.drafts_section.setVisible(False)
+        layout.addWidget(self.drafts_section)
 
         self.table_history = QTableWidget(0, 6)
         self.table_history.setHorizontalHeaderLabels([
@@ -1139,11 +1437,552 @@ class QtApp(QMainWindow):
     # ── LOGICA DI BUSINESS & GESTIONE DATI ────────────────────────────────────
 
     def _on_date_changed(self, qdate: QDate):
-        """Aggiorna automaticamente il giorno della settimana quando si seleziona una data."""
-        # Qt dayOfWeek: 1=Lun ... 6=Sab, 7=Dom
+        """Aggiorna giorno della settimana, carica eventuale bozza salvata e sincronizza assenze plurigiornaliere."""
         dow = qdate.dayOfWeek()
         if 1 <= dow <= 6:
             self.combo_day.setCurrentIndex(dow - 1)
+        if not getattr(self, '_loading_draft', False):
+            self._load_draft_for_selected_date()
+        self._sync_long_absences_for_selected_date(auto_fill=True)
+
+    # ── GESTIONE BOZZE & RIGHE BLOCCATE MANUALMENTE (v4.4) ───────────────────
+
+    def _update_locked_badge(self):
+        if not hasattr(self, 'lbl_count_locked'):
+            return
+        n = len(self._locked_rows)
+        if n > 0:
+            self.lbl_count_locked.setText(f"🔒 {n} {'bloccata' if n == 1 else 'bloccate'}")
+            self.lbl_count_locked.setVisible(True)
+        else:
+            self.lbl_count_locked.setVisible(False)
+
+    @staticmethod
+    def _make_lock_icon(locked: bool) -> QIcon:
+        """Disegna un'icona vettoriale ad alto contrasto: lucchetto blu chiuso vs lucchetto grigio aperto."""
+        size = 22
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+
+        if locked:
+            # Lucchetto CHIUSO blu pieno
+            pen = QPen(QColor("#1D4ED8"), 2.2)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            # Arco chiuso centrato sopra il corpo
+            p.drawArc(QRectF(6.5, 2.5, 9.0, 9.0), 0 * 16, 180 * 16)
+            p.drawLine(6.5, 7.0, 6.5, 10.0)
+            p.drawLine(15.5, 7.0, 15.5, 10.0)
+            # Corpo pieno blu
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#1D4ED8"))
+            p.drawRoundedRect(QRectF(4.0, 9.5, 14.0, 10.5), 2.8, 2.8)
+            # Foro serratura bianco
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(QRectF(9.6, 13.0, 2.8, 2.8))
+        else:
+            # Lucchetto APERTO grigio chiaro con arco sollevato verso destra
+            pen = QPen(QColor("#94A3B8"), 2.0)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            # Arco aperto sollevato e spostato a destra
+            p.drawArc(QRectF(10.5, 2.0, 8.5, 8.0), 0 * 16, 180 * 16)
+            p.drawLine(10.5, 6.0, 10.5, 10.0)
+            # Corpo vuoto contornato grigio
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawRoundedRect(QRectF(3.5, 10.0, 13.0, 9.8), 2.5, 2.5)
+
+        p.end()
+        return QIcon(pm)
+
+    def _on_table_cell_clicked(self, row: int, col: int):
+        """Un clic sulla colonna del lucchetto (col 4) blocca o sblocca subito la riga."""
+        if col == 4:
+            self._toggle_lock_row(row)
+
+    def _apply_lock_visual_to_row(self, row_idx: int, is_locked: bool):
+        it0 = self.tree.item(row_idx, 0)
+        it4 = self.tree.item(row_idx, 4)
+        prev_upd = self._updating_cell
+        self._updating_cell = True
+        try:
+            if it0:
+                if is_locked:
+                    it0.setForeground(QBrush(QColor("#1D4ED8")))
+                    it0.setToolTip("Riga bloccata: preservata intatta anche al prossimo PROCEDI")
+                else:
+                    it0.setForeground(QBrush(QColor("#0F172A")))
+                    it0.setToolTip("")
+            if it4:
+                it4.setIcon(self._icon_locked if is_locked else self._icon_unlocked)
+                it4.setText("Bloccata" if is_locked else "Libera")
+                it4.setFont(QFont("Segoe UI", 10, QFont.Bold if is_locked else QFont.Normal))
+                it4.setForeground(QBrush(QColor("#1D4ED8" if is_locked else "#64748B")))
+                if is_locked:
+                    it4.setBackground(QBrush(QColor("#DBEAFE")))
+                else:
+                    meta = it0.data(Qt.UserRole) if it0 else None
+                    tag = meta[4] if (meta and len(meta) > 4) else "scoperta"
+                    it4.setBackground(QBrush(QColor(Configuration.COLORS.get(tag, "#FFFFFF"))))
+                if isinstance(it4, SortableTableWidgetItem):
+                    it4.sort_key = 0 if is_locked else 1
+                it4.setToolTip(
+                    "Bloccata (protetta dal ricalcolo) — clicca per sbloccare"
+                    if is_locked else
+                    "Libera (ricalcolabile) — clicca per bloccare"
+                )
+        finally:
+            self._updating_cell = prev_upd
+
+    def _toggle_lock_row(self, row_idx: int):
+        if row_idx < 0 or row_idx >= self.tree.rowCount():
+            return
+        it0 = self.tree.item(row_idx, 0)
+        it1 = self.tree.item(row_idx, 1)
+        it2 = self.tree.item(row_idx, 2)
+        it3 = self.tree.item(row_idx, 3)
+        if not (it0 and it1 and it2 and it3):
+            return
+        cls_name = it0.text().strip()
+        m_h = re.search(r'\d+', it1.text())
+        h_int = int(m_h.group(0)) if m_h else 1
+        key = (cls_name, h_int)
+        if key in self._locked_rows:
+            del self._locked_rows[key]
+            self._apply_lock_visual_to_row(row_idx, False)
+        else:
+            meta = it0.data(Qt.UserRole)
+            tag = meta[4] if (meta and len(meta) > 4) else "coperta"
+            slug = meta[5] if (meta and len(meta) > 5) else ""
+            self._locked_rows[key] = (cls_name, h_int, it2.text().strip(), it3.text().strip(), tag, slug)
+            self._apply_lock_visual_to_row(row_idx, True)
+        self._update_locked_badge()
+
+    def save_current_draft(self):
+        """Salva una bozza del prospetto (riquadri + tabella + righe bloccate) per la data selezionata."""
+        date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        day_name = self.combo_day.currentText()
+        abs_text = self.txt_absent.toPlainText().strip()
+        off_site_text = self.txt_off_site.toPlainText().strip()
+        short_text = self.txt_short_leave.toPlainText().strip()
+        cls_text = self.txt_classes_absent.toPlainText().strip()
+        filter_text = self.entry_teacher.text().strip()
+
+        rows_to_save = []
+        for r in range(self.tree.rowCount()):
+            it0 = self.tree.item(r, 0)
+            it1 = self.tree.item(r, 1)
+            it2 = self.tree.item(r, 2)
+            it3 = self.tree.item(r, 3)
+            c0 = it0.text().strip() if it0 else ""
+            c1 = it1.text().strip() if it1 else ""
+            c2 = it2.text().strip() if it2 else ""
+            c3 = it3.text().strip() if it3 else ""
+            m_h = re.search(r'\d+', c1)
+            h_int = int(m_h.group(0)) if m_h else 1
+            meta = it0.data(Qt.UserRole) if it0 else None
+            tag = meta[4] if (meta and len(meta) > 4) else "scoperta"
+            slug = meta[5] if (meta and len(meta) > 5) else ""
+            is_locked = (c0, h_int) in self._locked_rows
+            rows_to_save.append((c0, h_int, c2, c3, tag, slug, is_locked))
+
+        self.db.save_draft_plan(
+            date_str, day_name, abs_text, off_site_text, short_text, cls_text, filter_text, rows_to_save
+        )
+        locked_cnt = sum(1 for x in rows_to_save if x[6])
+        self._show_draft_banner(date_str, day_name, datetime.now().strftime("%d/%m %H:%M"), locked_cnt)
+        QMessageBox.information(
+            self, "Bozza Salvata",
+            f"Bozza salvata per {day_name} ({date_str}) con {len(rows_to_save)} righe "
+            f"({locked_cnt} modifiche manuali bloccate 🔒).\n\n"
+            f"Lo storico confermato e il registro recuperi NON sono stati modificati.\n"
+            f"Domani potrai aggiungere gli ultimi assenti e cliccare PROCEDI senza perdere le tue modifiche manuali!"
+        )
+
+    def _show_draft_banner(self, date_str: str, day_name: str, saved_at: str, locked_cnt: int):
+        if not hasattr(self, 'draft_banner'):
+            return
+        d_disp = f"{date_str[8:10]}/{date_str[5:7]}/{date_str[0:4]}" if len(date_str) >= 10 else date_str
+        lock_note = f" • 🔒 {locked_cnt} modifiche manuali protette dal ricalcolo" if locked_cnt > 0 else ""
+        self.lbl_draft_info.setText(f"📝 Bozza caricata per {day_name} {d_disp} (salvata: {saved_at}){lock_note}")
+        self.draft_banner.setVisible(True)
+
+    def _load_draft_for_selected_date(self):
+        """Carica automaticamente eventuale bozza salvata per la data scelta nel calendario."""
+        if not hasattr(self, 'date_picker') or not hasattr(self, 'txt_absent'):
+            return
+        date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        draft = self.db.get_draft_plan(date_str)
+        if not draft:
+            if hasattr(self, 'draft_banner'):
+                self.draft_banner.setVisible(False)
+            return
+        self._apply_draft_data(draft)
+
+    def _apply_draft_data(self, draft: Dict[str, Any]):
+        self._loading_draft = True
+        try:
+            qd = QDate.fromString(draft["date"], "yyyy-MM-dd")
+            if qd.isValid() and self.date_picker.date() != qd:
+                self.date_picker.setDate(qd)
+            if draft.get("day_name"):
+                self.combo_day.setCurrentText(draft["day_name"])
+            self.txt_absent.setPlainText(draft.get("absent_text", ""))
+            self.txt_off_site.setPlainText(draft.get("off_site_text", ""))
+            self.txt_short_leave.setPlainText(draft.get("short_text", ""))
+            self.txt_classes_absent.setPlainText(draft.get("classes_text", ""))
+            self.entry_teacher.setText(draft.get("filter_text", ""))
+
+            raw_rows = draft.get("rows", [])
+            self._locked_rows = {}
+            display_rows = []
+            for r in raw_rows:
+                row6 = (r[0], int(r[1]), r[2], r[3], r[4], r[5] if len(r) > 5 else "")
+                display_rows.append(row6)
+                if len(r) > 6 and bool(r[6]):
+                    self._locked_rows[(str(r[0]), int(r[1]))] = row6
+
+            self.current_results = display_rows
+            self._populate_table(display_rows)
+            self._update_locked_badge()
+            saved_at = draft.get("saved_at", "")
+            self._show_draft_banner(draft["date"], draft.get("day_name", ""), saved_at, len(self._locked_rows))
+        finally:
+            self._loading_draft = False
+
+    def discard_current_draft(self):
+        date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        if QMessageBox.question(
+            self, "Scarta Bozza",
+            f"Eliminare la bozza salvata per il {date_str} e sbloccare tutte le righe?",
+            QMessageBox.Yes | QMessageBox.No
+        ) == QMessageBox.Yes:
+            self.db.delete_draft_plan(date_str)
+            self._locked_rows = {}
+            self._update_locked_badge()
+            self.draft_banner.setVisible(False)
+            self.clear_table()
+            self.refresh_history_table()
+
+    # ── GESTIONE ASSENZE PLURIGIORNALIERE & SUPPLENTI (v4.4) ─────────────────
+
+    def _sync_long_absences_for_selected_date(self, auto_fill: bool = True):
+        """
+        Verifica le assenze plurigiornaliere attive alla data selezionata:
+        - Quelle SENZA supplente attivo vengono pre-compilate nel box DOCENTI ASSENTI.
+        - Quelle CON supplente attivo vengono memorizzate in `_today_covered_by_sub_slugs`
+          (così non consumano sostituzioni interne ma restano in blacklist e statistiche).
+        """
+        if not hasattr(self, 'date_picker') or not hasattr(self, 'txt_absent'):
+            return
+        date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        to_sub, covered = self.db.get_active_long_absences_for_date(date_str)
+        self._today_covered_by_sub_slugs = {r["teacher_slug"] for r in covered}
+
+        if auto_fill:
+            # Rimuove eventuali nomi auto-caricati di una data precedente non più attivi
+            curr_lines = [x.strip() for x in self.txt_absent.toPlainText().splitlines() if x.strip()]
+            new_auto_slugs = {r["teacher_slug"] for r in to_sub}
+            covered_slugs = {r["teacher_slug"] for r in covered}
+            prev_auto_slugs = {to_slug(x) for x in self._auto_loaded_long_abs_names}
+
+            kept_lines = [
+                ln for ln in curr_lines
+                if (to_slug(ln) not in prev_auto_slugs or to_slug(ln) in new_auto_slugs)
+                and to_slug(ln) not in covered_slugs
+            ]
+            kept_slugs = {to_slug(x) for x in kept_lines}
+            for r in to_sub:
+                if r["teacher_slug"] not in kept_slugs:
+                    kept_lines.append(r["teacher_name"])
+                    kept_slugs.add(r["teacher_slug"])
+            self._auto_loaded_long_abs_names = {r["teacher_name"] for r in to_sub}
+            new_text = ("\n".join(kept_lines) + "\n") if kept_lines else ""
+            if new_text != self.txt_absent.toPlainText():
+                self.txt_absent.setPlainText(new_text)
+
+        # Aggiorna il banner informativo in alto
+        if hasattr(self, 'long_abs_banner'):
+            if to_sub or covered:
+                parts = []
+                if to_sub:
+                    names_s = ", ".join(r["teacher_name"] for r in to_sub)
+                    parts.append(f"🔴 {len(to_sub)} assenze plurigiorni da sostituire (pre-caricate): {names_s}")
+                if covered:
+                    cov_s = ", ".join(f"{r['teacher_name']} (suppl. {r['substitute_name']})" for r in covered)
+                    parts.append(f"🟢 {len(covered)} coperti da supplente esterno (sostituzione interrotta): {cov_s}")
+                self.lbl_long_abs_info.setText("  •  ".join(parts))
+                self.long_abs_banner.setVisible(True)
+            else:
+                self.long_abs_banner.setVisible(False)
+
+    def _open_long_absence_dialog(self, record: Optional[Dict[str, Any]] = None):
+        t_list, t_map = self._get_selectable_teachers()
+        dlg = LongAbsenceDialog(self, t_list, t_map, record=record)
+        if dlg.exec() and dlg.result_data:
+            d = dlg.result_data
+            self.db.save_long_absence(
+                teacher_slug=d["teacher_slug"],
+                teacher_name=d["teacher_name"],
+                start_date=d["start_date"],
+                return_date=d["return_date"],
+                reason=d["reason"],
+                substitute_name=d["substitute_name"],
+                substitute_start_date=d["substitute_start_date"],
+                notes=d["notes"],
+                record_id=d["id"],
+            )
+            self.refresh_long_absences_table()
+            self._sync_long_absences_for_selected_date(auto_fill=True)
+
+    def _delete_long_absence(self, record_id: int, teacher_name: str):
+        if QMessageBox.question(
+            self, "Conferma", f"Eliminare l'assenza plurigiornaliera di {teacher_name}?",
+            QMessageBox.Yes | QMessageBox.No
+        ) == QMessageBox.Yes:
+            self.db.delete_long_absence(record_id)
+            self.refresh_long_absences_table()
+            self._sync_long_absences_for_selected_date(auto_fill=True)
+
+    def refresh_long_absences_table(self):
+        if not hasattr(self, 'table_long_abs'):
+            return
+        today_str = self.date_picker.date().toString("yyyy-MM-dd") if hasattr(self, 'date_picker') else datetime.now().strftime("%Y-%m-%d")
+        flt = self.cb_long_abs_filter.currentText() if hasattr(self, 'cb_long_abs_filter') else "Tutte"
+        records = self.db.get_long_absences()
+
+        filtered = []
+        for r in records:
+            is_active = r["start_date"] <= today_str < r["return_date"]
+            is_future = today_str < r["start_date"]
+            is_past = today_str >= r["return_date"]
+            if flt == "Attive oggi" and not is_active:
+                continue
+            if flt == "Future" and not is_future:
+                continue
+            if flt == "Concluse" and not is_past:
+                continue
+            filtered.append((r, is_active, is_future, is_past))
+
+        self.table_long_abs.setRowCount(0)
+        for idx, (r, is_active, is_future, is_past) in enumerate(filtered):
+            self.table_long_abs.insertRow(idx)
+
+            def _fmt_d(iso: str) -> str:
+                return f"{iso[8:10]}/{iso[5:7]}/{iso[0:4]}" if len(iso) >= 10 else "—"
+
+            it_t = QTableWidgetItem(r["teacher_name"])
+            it_t.setFont(QFont("Segoe UI", 11, QFont.Bold))
+            it_s = QTableWidgetItem(_fmt_d(r["start_date"]))
+            it_s.setTextAlignment(Qt.AlignCenter)
+            it_r = QTableWidgetItem(_fmt_d(r["return_date"]))
+            it_r.setTextAlignment(Qt.AlignCenter)
+            it_m = QTableWidgetItem(r["reason"])
+            it_sub = QTableWidgetItem(r["substitute_name"] or "—")
+            it_sub_d = QTableWidgetItem(_fmt_d(r["substitute_start_date"]) if r["substitute_name"] else "—")
+            it_sub_d.setTextAlignment(Qt.AlignCenter)
+
+            sub_active = bool(r["substitute_name"] and (not r["substitute_start_date"] or today_str >= r["substitute_start_date"]))
+            if is_past:
+                st_txt, bg = "⚪ Conclusa", "#F1F5F9"
+            elif is_future:
+                st_txt, bg = "🔵 Programmata", "#EFF6FF"
+            elif sub_active:
+                st_txt, bg = "🟢 Coperto da supplente", "#DCFCE7"
+            else:
+                st_txt, bg = "🔴 Scoperto (da sostituire)", "#FEE2E2"
+
+            it_st = QTableWidgetItem(st_txt)
+            it_st.setBackground(QBrush(QColor(bg)))
+
+            for col_i, it in enumerate((it_t, it_s, it_r, it_m, it_sub, it_sub_d, it_st)):
+                self.table_long_abs.setItem(idx, col_i, it)
+
+            btn_box = QWidget()
+            bl = QHBoxLayout(btn_box)
+            bl.setContentsMargins(4, 2, 4, 2)
+            bl.setSpacing(4)
+            btn_ed = QPushButton("✏️ Modifica")
+            btn_ed.setObjectName("SecondaryBtn")
+            btn_ed.setCursor(Qt.PointingHandCursor)
+            btn_ed.clicked.connect(lambda _, rec=r: self._open_long_absence_dialog(rec))
+            bl.addWidget(btn_ed)
+
+            btn_del = QPushButton("🗑️")
+            btn_del.setObjectName("DangerBtn")
+            btn_del.setCursor(Qt.PointingHandCursor)
+            btn_del.clicked.connect(lambda _, rid=r["id"], tn=r["teacher_name"]: self._delete_long_absence(rid, tn))
+            bl.addWidget(btn_del)
+            self.table_long_abs.setCellWidget(idx, 7, btn_box)
+
+    # ── GESTIONE REGISTRO RECUPERO PERMESSI BREVI — ART. 16 CCNL (v4.4) ──────
+
+    def _on_recovery_priority_changed(self):
+        prio = self.cb_recovery_priority.currentData() or "before_pot"
+        self.db.set_setting("recovery_priority", prio)
+        logger.info(f"Priorità recupero permessi brevi aggiornata: {prio}")
+
+    def _open_short_leave_debt_dialog(self, record: Optional[Dict[str, Any]] = None):
+        t_list, t_map = self._get_selectable_teachers()
+        dlg = ShortLeaveDebtDialog(self, t_list, t_map, record=record)
+        if dlg.exec() and dlg.result_data:
+            d = dlg.result_data
+            self.db.upsert_short_leave_debt(
+                teacher_slug=d["teacher_slug"],
+                teacher_name=d["teacher_name"],
+                leave_date=d["leave_date"],
+                hours_taken=d["hours_taken"],
+                due_date=d["due_date"],
+                hours_recovered=d["hours_recovered"],
+                notes=d["notes"],
+                record_id=d["id"],
+            )
+            self.refresh_recovery_table()
+
+    def _manual_deduct_recovery(self, record_id: int, teacher_slug: str, teacher_name: str):
+        today_str = self.date_picker.date().toString("yyyy-MM-dd") if hasattr(self, 'date_picker') else datetime.now().strftime("%Y-%m-%d")
+        ded = self.db.record_short_leave_recovery(
+            teacher_slug=teacher_slug,
+            hours_count=1,
+            recovery_date=today_str,
+            detail="Recupero manuale",
+            record_id=record_id,
+        )
+        if ded > 0:
+            self.refresh_recovery_table()
+            QMessageBox.information(self, "Recupero Registrato", f"Scalata 1 ora di recupero per {teacher_name}.")
+
+    def _delete_short_leave_debt(self, record_id: int, teacher_name: str):
+        if QMessageBox.question(
+            self, "Conferma", f"Eliminare la voce di permesso breve di {teacher_name} dal registro?",
+            QMessageBox.Yes | QMessageBox.No
+        ) == QMessageBox.Yes:
+            self.db.delete_short_leave_debt(record_id)
+            self.refresh_recovery_table()
+
+    def refresh_recovery_table(self):
+        if not hasattr(self, 'table_recovery'):
+            return
+        ref_str = self.date_picker.date().toString("yyyy-MM-dd") if hasattr(self, 'date_picker') else datetime.now().strftime("%Y-%m-%d")
+        debts = self.db.get_short_leave_debts(ref_date=ref_str)
+
+        tot_rem = sum(d["hours_remaining"] for d in debts if d["status"] in ("DA_RECUPERARE", "IN_SCADENZA"))
+        cnt_expiring = sum(d["hours_remaining"] for d in debts if d["status"] == "IN_SCADENZA")
+        cnt_expired = sum(d["hours_remaining"] for d in debts if d["status"] == "SCADUTO")
+        self.lbl_rec_tot_rem.setText(f"{tot_rem} ore da recuperare")
+        self.lbl_rec_expiring.setText(f"{cnt_expiring} ore in scadenza (≤7gg)")
+        self.lbl_rec_expired.setText(f"{cnt_expired} ore scadute")
+
+        flt = self.cb_recovery_filter.currentText() if hasattr(self, 'cb_recovery_filter') else "Tutti"
+        filtered = []
+        for d in debts:
+            st = d["status"]
+            if flt == "Da recuperare / In scadenza" and st not in ("DA_RECUPERARE", "IN_SCADENZA"):
+                continue
+            if flt == "Scaduti" and st != "SCADUTO":
+                continue
+            if flt == "Recuperati" and st != "RECUPERATO":
+                continue
+            filtered.append(d)
+
+        status_meta = {
+            "DA_RECUPERARE": ("🟡 Da recuperare", "#FEF9C3"),
+            "IN_SCADENZA":   ("🟠 In scadenza",   "#FFEDD5"),
+            "RECUPERATO":    ("🟢 Recuperato",    "#DCFCE7"),
+            "SCADUTO":       ("🔴 Scaduto",       "#FEE2E2"),
+        }
+
+        def _fmt_d(iso: str) -> str:
+            return f"{iso[8:10]}/{iso[5:7]}/{iso[0:4]}" if len(iso) >= 10 else "—"
+
+        self.table_recovery.setRowCount(0)
+        for idx, d in enumerate(filtered):
+            self.table_recovery.insertRow(idx)
+
+            it_t = QTableWidgetItem(d["teacher_name"])
+            it_t.setFont(QFont("Segoe UI", 11, QFont.Bold))
+            it_ld = QTableWidgetItem(_fmt_d(d["leave_date"]))
+            it_ld.setTextAlignment(Qt.AlignCenter)
+            it_tk = QTableWidgetItem(f"{d['hours_taken']}h")
+            it_tk.setTextAlignment(Qt.AlignCenter)
+            it_rc = QTableWidgetItem(f"{d['hours_recovered']}h")
+            it_rc.setTextAlignment(Qt.AlignCenter)
+            it_rm = QTableWidgetItem(f"{d['hours_remaining']}h")
+            it_rm.setTextAlignment(Qt.AlignCenter)
+            it_rm.setFont(QFont("Segoe UI", 11, QFont.Bold))
+            it_due = QTableWidgetItem(_fmt_d(d["due_date"]))
+            it_due.setTextAlignment(Qt.AlignCenter)
+
+            st_lbl, bg = status_meta.get(d["status"], (d["status"], "#FFFFFF"))
+            it_st = QTableWidgetItem(st_lbl)
+            it_st.setBackground(QBrush(QColor(bg)))
+
+            for col_i, it in enumerate((it_t, it_ld, it_tk, it_rc, it_rm, it_due, it_st)):
+                self.table_recovery.setItem(idx, col_i, it)
+
+            btn_box = QWidget()
+            bl = QHBoxLayout(btn_box)
+            bl.setContentsMargins(4, 2, 4, 2)
+            bl.setSpacing(4)
+
+            if d["hours_remaining"] > 0:
+                btn_m1 = QPushButton("✅ -1h")
+                btn_m1.setObjectName("PrimaryGreenBtn")
+                btn_m1.setCursor(Qt.PointingHandCursor)
+                btn_m1.setToolTip("Registra 1 ora di recupero manuale")
+                btn_m1.clicked.connect(lambda _, rid=d["id"], sl=d["teacher_slug"], tn=d["teacher_name"]: self._manual_deduct_recovery(rid, sl, tn))
+                bl.addWidget(btn_m1)
+
+            btn_ed = QPushButton("✏️")
+            btn_ed.setObjectName("SecondaryBtn")
+            btn_ed.setCursor(Qt.PointingHandCursor)
+            btn_ed.clicked.connect(lambda _, rec=d: self._open_short_leave_debt_dialog(rec))
+            bl.addWidget(btn_ed)
+
+            btn_del = QPushButton("🗑️")
+            btn_del.setObjectName("DangerBtn")
+            btn_del.setCursor(Qt.PointingHandCursor)
+            btn_del.clicked.connect(lambda _, rid=d["id"], tn=d["teacher_name"]: self._delete_short_leave_debt(rid, tn))
+            bl.addWidget(btn_del)
+            self.table_recovery.setCellWidget(idx, 7, btn_box)
+
+    def export_recovery_register_excel(self):
+        if not HAS_OPENPYXL:
+            return QMessageBox.critical(self, "Errore", "Libreria openpyxl non trovata.")
+        path, _ = QFileDialog.getSaveFileName(self, "Esporta Registro Recupero Permessi", "Registro_Recupero_Permessi.xlsx", "Excel files (*.xlsx)")
+        if not path:
+            return
+        try:
+            import openpyxl
+            from openpyxl.styles import Font, PatternFill, Alignment
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "Recupero Permessi Brevi"
+            headers = ["Docente", "Data Permesso", "Ore Fruite", "Ore Recuperate", "Residuo", "Scadenza (Art. 16 CCNL)", "Stato", "Note"]
+            ws.append(headers)
+            for c_i in range(1, len(headers) + 1):
+                cell = ws.cell(row=1, column=c_i)
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="1E293B")
+                cell.alignment = Alignment(horizontal="center")
+
+            debts = self.db.get_short_leave_debts()
+            for d in debts:
+                ws.append([
+                    d["teacher_name"], d["leave_date"], d["hours_taken"],
+                    d["hours_recovered"], d["hours_remaining"], d["due_date"],
+                    d["status"], d["notes"]
+                ])
+            for col_letter, w in zip("ABCDEFGH", [24, 15, 12, 16, 12, 22, 16, 30]):
+                ws.column_dimensions[col_letter].width = w
+            wb.save(path)
+            QMessageBox.information(self, "Esportazione Completata", f"Registro salvato in:\n{path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Errore", f"Impossibile esportare il registro:\n{e}")
 
     def _on_total_teachers_changed(self, text: str):
         try:
@@ -1448,18 +2287,27 @@ class QtApp(QMainWindow):
 
     # ── CALCOLO DELLE SOSTITUZIONI ───────────────────────────────────────────
 
-    def clear_table(self):
+    def clear_table(self, keep_locks: bool = False):
         self.tree.setSortingEnabled(False)
         self.tree.setRowCount(0)
         self.tree.setSortingEnabled(True)
         self.current_results = []
+        if not keep_locks:
+            self._locked_rows = {}
+            self._update_locked_badge()
         self._update_counter_badges(0, 0, 0, 0)
         self._clear_side_alternatives_panel()
         if hasattr(self, 'btn_advance_proposals'):
             self.btn_advance_proposals.setVisible(False)
 
     def run_calculation(self):
-        self.clear_table()
+        locked_snapshot = dict(self._locked_rows)
+        self.clear_table(keep_locks=True)
+        # Sincronizza e pre-compila automaticamente eventuali assenze plurigiornaliere attive per la data scelta
+        target_date_str = self.date_picker.date().toString("yyyy-MM-dd")
+        self._sync_long_absences_for_selected_date(auto_fill=True)
+        covered_by_sub_slugs = set(self._today_covered_by_sub_slugs)
+
         day = self.combo_day.currentText()
         raw_input = self.entry_teacher.text().strip()
 
@@ -1482,19 +2330,24 @@ class QtApp(QMainWindow):
                         actual_short_leaves_map.setdefault(s_slug, []).extend(hours)
 
         all_candidate_targets = list(
-            ui_targets_set
-            .union(stats_targets_set)
-            .union(off_site_map.keys())
-            .union(actual_short_leaves_map.keys())
+            (
+                ui_targets_set
+                .union(stats_targets_set)
+                .union(off_site_map.keys())
+                .union(actual_short_leaves_map.keys())
+            ) - covered_by_sub_slugs
         )
-        if not all_candidate_targets:
+        if not all_candidate_targets and not covered_by_sub_slugs:
             return QMessageBox.critical(self, "Errore", "Inserisci almeno un docente (assente, fuori sede, permesso o da sostituire).")
 
         # Se FILTRO DOCENTE è compilato, il motore calcola sostituzioni SOLO per i docenti nel filtro,
         # così i docenti esclusi (es. coperti da supplente) NON consumano potenziamenti/disposizioni!
-        substitution_targets = list(ui_targets_set) if ui_targets_set else all_candidate_targets
+        substitution_targets = [t for t in ui_targets_set if t not in covered_by_sub_slugs] if ui_targets_set else all_candidate_targets
 
         blacklist = list(stats_targets_list)
+        for cov_slug in covered_by_sub_slugs:
+            if cov_slug not in blacklist:
+                blacklist.append(cov_slug)
         engine_short_leaves: Dict[str, List[int]] = {k: list(v) for k, v in actual_short_leaves_map.items()}
 
         # Integra i docenti fuori sede nel motore (tutto il giorno -> blacklist; parziali -> engine_short_leaves)
@@ -1515,20 +2368,31 @@ class QtApp(QMainWindow):
         raw_cls = self.txt_classes_absent.toPlainText().strip()
         absent_classes_map = parse_absent_classes(raw_cls)
 
-        # Sincronizza utilizzo storico prima del calcolo
+        # Sincronizza utilizzo storico e crediti di recupero permessi brevi (Art. 16 CCNL) prima del calcolo
         self._sync_historical_engine_usage()
+        rec_credits = self.db.get_active_recovery_credits_map(ref_date=target_date_str)
+        rec_priority = self.db.get_setting("recovery_priority", "before_pot")
+        self.engine.set_recovery_credits(rec_credits, priority=rec_priority)
 
         results = self.engine.find_substitutions(
-            day, substitution_targets, blacklist, engine_short_leaves, absent_classes_map
+            day, substitution_targets, blacklist, engine_short_leaves, absent_classes_map,
+            locked_rows=locked_snapshot if locked_snapshot else None
         )
         results.sort(key=lambda x: (x[0], x[1]))
         self.current_results = results
 
+        # Aggiorna _locked_rows mantenendo solo le righe effettivamente preservate (non in conflitto)
+        self._locked_rows = {
+            (str(r[0]), int(r[1])): r
+            for r in results
+            if (str(r[0]), int(r[1])) in self.engine.last_locked_keys
+        }
+        self._update_locked_badge()
+
         # Aggiornamento statistiche giornaliere con la data effettiva
         # I docenti Fuori Sede (missioni/incarichi) sono in servizio e NON contano come assenze!
-        # I docenti Assenti / Permessi Brevi esclusi dal FILTRO (es. coperti da supplente)
+        # I docenti Assenti / Permessi Brevi esclusi dal FILTRO o coperti da supplente esterno
         # vengono comunque conteggiati nelle statistiche assenze senza consumare sostituti!
-        target_date_str = self.date_picker.date().toString("yyyy-MM-dd")
         try:
             tot = int(self.entry_total_teachers.text().strip()) if self.entry_total_teachers.text().strip() else self.dm.total_teachers
             self.dm.total_teachers = tot
@@ -1546,8 +2410,8 @@ class QtApp(QMainWindow):
                             new_details[ts] = new_details.get(ts, 0) + 1
                             counted_in_results.add(ts)
 
-            # Conta le ore di assenza anche per i docenti assenti esclusi dal FILTRO DOCENTE (es. con supplente)
-            for ts in stats_targets_set:
+            # Conta le ore di assenza anche per i docenti assenti esclusi dal FILTRO o coperti da supplente esterno
+            for ts in stats_targets_set.union(covered_by_sub_slugs):
                 if ts not in substitution_targets and ts not in counted_in_results:
                     hrs_cnt = self.engine.count_teacher_scheduled_hours(day, ts, absent_classes_map)
                     if hrs_cnt > 0:
@@ -1567,6 +2431,14 @@ class QtApp(QMainWindow):
         # Popolamento Tabella UI (i risultati sono già calcolati esattamente sui substitution_targets)
         self._populate_table(results)
         self._update_advance_proposals_badge()
+
+        # Segnala eventuali conflitti su docenti assegnati manualmente in bozza ma ora assenti
+        if getattr(self.engine, 'last_locked_conflicts', None):
+            QMessageBox.warning(
+                self, "Conflitto con Modifiche in Bozza",
+                "Alcuni docenti assegnati manualmente in bozza risultano ora assenti:\n\n"
+                + "\n".join(self.engine.last_locked_conflicts)
+            )
 
         if not results:
             QMessageBox.information(self, "Esito", "Nessuna classe scoperta o sostituzione richiesta per i criteri indicati.")
@@ -1619,19 +2491,30 @@ class QtApp(QMainWindow):
                 it3.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
                 it3.setFont(QFont("Segoe UI", 11, QFont.Bold if tag in ('scoperta', 'pagamento') else QFont.Normal))
 
+                # Colonna stato blocco (icona vettoriale blu chiuso 'Bloccata' vs grigio aperto 'Libera')
+                is_locked = (cls_name, hour_int) in self._locked_rows
+                it4 = SortableTableWidgetItem("Bloccata" if is_locked else "Libera", sort_key=(0 if is_locked else 1))
+                it4.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+                it4.setFont(QFont("Segoe UI", 10, QFont.Bold if is_locked else QFont.Normal))
+
                 # Colore di sfondo riga
                 bg_hex = Configuration.COLORS.get(tag, "#FFFFFF")
                 brush = QBrush(QColor(bg_hex))
+                meta_tuple = (cls_name, hour_int, sit_txt, sub_txt, tag, r[5] if len(r) > 5 else "")
                 for it in (it0, it1, it2, it3):
                     it.setBackground(brush)
                     it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
-                    # Salva metadati nella riga per modifiche rapide
-                    it.setData(Qt.UserRole, (cls_name, hour_int, sit_txt, sub_txt, tag, r[5] if len(r) > 5 else ""))
+                    it.setData(Qt.UserRole, meta_tuple)
+                it4.setBackground(brush)
+                it4.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                it4.setData(Qt.UserRole, meta_tuple)
 
                 self.tree.setItem(r_idx, 0, it0)
                 self.tree.setItem(r_idx, 1, it1)
                 self.tree.setItem(r_idx, 2, it2)
                 self.tree.setItem(r_idx, 3, it3)
+                self.tree.setItem(r_idx, 4, it4)
+                self._apply_lock_visual_to_row(r_idx, is_locked)
 
             self._update_counter_badges(c_tot, c_cov, c_pay, c_unc)
         finally:
@@ -1641,6 +2524,8 @@ class QtApp(QMainWindow):
     def _on_table_item_changed(self, item: QTableWidgetItem):
         """Sincronizza in tempo reale modifiche manuali digitate nelle celle (situazione, note, uscite/entrate)."""
         if getattr(self, '_populating_table', False) or getattr(self, '_updating_cell', False):
+            return
+        if item.column() == 4:
             return
 
         row = item.row()
@@ -1665,6 +2550,8 @@ class QtApp(QMainWindow):
             tag = "scoperta"
         elif "ANTICIPO" in c3_u:
             tag = "anticipo"
+        elif "RECUPERO" in c3_u:
+            tag = "recupero"
         elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
             tag = "coperta"
         elif "DISP" in c3_u:
@@ -1686,7 +2573,7 @@ class QtApp(QMainWindow):
         try:
             bg_hex = Configuration.COLORS.get(tag, "#FFFFFF")
             brush = QBrush(QColor(bg_hex))
-            for c in range(4):
+            for c in range(5):
                 cell_item = self.tree.item(row, c)
                 if cell_item:
                     cell_item.setBackground(brush)
@@ -1698,7 +2585,7 @@ class QtApp(QMainWindow):
             old_meta = it0.data(Qt.UserRole)
             slug = old_meta[5] if (old_meta and len(old_meta) > 5) else ""
             new_meta = (c0, h_int, c2, c3, tag, slug)
-            for c in range(4):
+            for c in range(5):
                 cell_item = self.tree.item(row, c)
                 if cell_item:
                     cell_item.setData(Qt.UserRole, new_meta)
@@ -1717,6 +2604,9 @@ class QtApp(QMainWindow):
         finally:
             self._updating_cell = False
 
+        self._locked_rows[(c0, h_int)] = new_meta
+        self._apply_lock_visual_to_row(row, True)
+        self._update_locked_badge()
         self._recalculate_badges_from_table()
         logger.info(f"Cella modificata manualmente riga {row}: col {item.column()} -> {item.text()} (tag: {tag})")
 
@@ -1961,7 +2851,7 @@ class QtApp(QMainWindow):
             it3.setText(new_sub_text)
             bg_hex = Configuration.COLORS.get(new_tag, "#FFFFFF")
             brush = QBrush(QColor(bg_hex))
-            for c in range(4):
+            for c in range(5):
                 item = self.tree.item(row_idx, c)
                 if item:
                     item.setBackground(brush)
@@ -1970,14 +2860,17 @@ class QtApp(QMainWindow):
             if len(meta) >= 5:
                 meta[3] = new_sub_text
                 meta[4] = new_tag
-            for c in range(4):
+            for c in range(5):
                 item = self.tree.item(row_idx, c)
                 if item:
                     item.setData(Qt.UserRole, tuple(meta))
+            self._locked_rows[(str(meta[0]), int(meta[1]))] = tuple(meta)
+            self._apply_lock_visual_to_row(row_idx, True)
         finally:
             self._updating_cell = False
 
-        logger.info(f"Riga {row_idx} modificata: {new_sub_text} (tag: {new_tag})")
+        self._update_locked_badge()
+        logger.info(f"Riga {row_idx} modificata e bloccata: {new_sub_text} (tag: {new_tag})")
         self._recalculate_badges_from_table()
         # Aggiorna il pannello laterale
         self._on_table_selection_changed()
@@ -2056,6 +2949,10 @@ class QtApp(QMainWindow):
             c3_u = new_text.upper()
             if "SCOPERTA" in c3_u:
                 tag = "scoperta"
+            elif "ANTICIPO" in c3_u:
+                tag = "anticipo"
+            elif "RECUPERO" in c3_u:
+                tag = "recupero"
             elif "PAGAMENTO" in c3_u:
                 tag = "pagamento"
             elif "DISP" in c3_u:
@@ -2082,6 +2979,13 @@ class QtApp(QMainWindow):
         menu = QMenu(self)
         act_edit = menu.addAction("✏️ Modifica Sostituto o Nota...")
         act_edit.triggered.connect(lambda: self.open_edit_substitute_dialog(row))
+
+        it0_m = self.tree.item(row, 0)
+        it1_m = self.tree.item(row, 1)
+        m_hm = re.search(r'\d+', it1_m.text()) if it1_m else None
+        is_row_locked = bool(it0_m and m_hm and (it0_m.text().strip(), int(m_hm.group(0))) in self._locked_rows)
+        act_lock = menu.addAction("🔓 Sblocca riga (consenti ricalcolo)" if is_row_locked else "🔒 Blocca riga (proteggi dal ricalcolo)")
+        act_lock.triggered.connect(lambda: self._toggle_lock_row(row))
 
         menu.addSeparator()
         act_exit = menu.addAction("🚪 La classe esce alle ore 15,15")
@@ -2150,6 +3054,8 @@ class QtApp(QMainWindow):
                 tag = "scoperta"
             elif "ANTICIPO" in c3_u:
                 tag = "anticipo"
+            elif "RECUPERO" in c3_u:
+                tag = "recupero"
             elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
                 tag = "coperta"
             elif "PAGAMENTO" in c3_u:
@@ -2158,14 +3064,89 @@ class QtApp(QMainWindow):
             rows_to_save.append((c0, h_int, c2, c3, tag, slug))
 
         self.db.save_confirmed_plan(date_str, day_name, abs_text, short_text, cls_text, rows_to_save, off_site_text=off_site_text)
+        # Se esisteva una bozza per questa data, viene promossa a definitiva ed eliminata
+        self.db.delete_draft_plan(date_str)
+        if hasattr(self, 'draft_banner'):
+            self.draft_banner.setVisible(False)
         self._sync_historical_engine_usage()
+
+        # 1. Registra automaticamente i nuovi permessi brevi nel registro recuperi (Art. 16 CCNL)
+        registered_debts = 0
+        for line in short_text.splitlines():
+            for entry in line.strip().split(','):
+                tokens = entry.strip().split()
+                hrs_list = []
+                while len(tokens) > 1 and re.match(r'^([1-8])[ª°]?$', tokens[-1].strip()):
+                    hrs_list.append(int(re.sub(r'\D', '', tokens.pop())))
+                if tokens and hrs_list:
+                    t_name = " ".join(tokens).upper()
+                    t_slug = to_slug(t_name)
+                    if t_slug:
+                        self.db.upsert_short_leave_debt(t_slug, t_name, date_str, len(set(hrs_list)))
+                        registered_debts += 1
+
+        # 2. Scala automaticamente le ore recuperate tramite sostituzione 'RECUPERO PERMESSO'
+        recovered_hours = 0
+        for r_item in rows_to_save:
+            c0_r, h_r, _, c3_r, tag_r, _ = r_item
+            if tag_r == "recupero" or "RECUPERO PERMESSO" in str(c3_r).upper():
+                m_rec = re.search(r'RECUPERO\s+PERMESSO:\s*([^\(\n]+)', str(c3_r), re.IGNORECASE)
+                if m_rec:
+                    rec_name = m_rec.group(1).strip()
+                    rec_slug = to_slug(rec_name)
+                    if rec_slug:
+                        recovered_hours += self.db.record_short_leave_recovery(
+                            rec_slug, hours_count=1, recovery_date=date_str, detail=f"{c0_r} ({h_r}ª ora)"
+                        )
+
+        extra_notes = []
+        if registered_debts > 0:
+            extra_notes.append(f"• {registered_debts} permessi brevi registrati/aggiornati nel Registro Recuperi (scadenza Art. 16 CCNL).")
+        if recovered_hours > 0:
+            extra_notes.append(f"• {recovered_hours} ore di permesso breve scalate automaticamente come recuperate.")
+        extra_str = ("\n\n" + "\n".join(extra_notes)) if extra_notes else ""
+
         QMessageBox.information(
             self, "Prospetto Confermato",
             f"Il prospetto per {day_name} ({date_str}) è stato salvato nello storico!\n"
-            f"I contatori per la rotazione equa sono stati aggiornati."
+            f"I contatori per la rotazione equa sono stati aggiornati.{extra_str}"
         )
 
     def refresh_history_table(self):
+        # 1. Aggiorna sezione Bozze Salvate (se presenti)
+        if hasattr(self, 'table_drafts'):
+            drafts = self.db.get_all_draft_plans()
+            self.drafts_section.setVisible(len(drafts) > 0)
+            self.table_drafts.setRowCount(0)
+            for d_idx, d in enumerate(drafts):
+                self.table_drafts.insertRow(d_idx)
+                it_d = QTableWidgetItem(d['date'])
+                it_d.setTextAlignment(Qt.AlignCenter)
+                it_day = QTableWidgetItem(d['day_name'])
+                it_day.setTextAlignment(Qt.AlignCenter)
+                it_abs = QTableWidgetItem(d['absent_text'].replace('\n', ', '))
+                r_list = d.get('rows', [])
+                l_cnt = sum(1 for x in r_list if len(x) > 6 and x[6])
+                it_cnt = QTableWidgetItem(f"{len(r_list)} righe (🔒 {l_cnt})")
+                it_cnt.setTextAlignment(Qt.AlignCenter)
+                it_sav = QTableWidgetItem(d.get('saved_at', ''))
+                for ci, it in enumerate((it_d, it_day, it_abs, it_cnt, it_sav)):
+                    self.table_drafts.setItem(d_idx, ci, it)
+
+                b_box = QWidget()
+                bl = QHBoxLayout(b_box)
+                bl.setContentsMargins(4, 2, 4, 2)
+                btn_ld = QPushButton("Ricarica Bozza")
+                btn_ld.setObjectName("PrimaryBlueBtn")
+                btn_ld.clicked.connect(lambda _, dr=d: (self._apply_draft_data(dr), self.btn_nav_today.setChecked(True), self.stacked.setCurrentIndex(0)))
+                bl.addWidget(btn_ld)
+                btn_dl = QPushButton("Elimina")
+                btn_dl.setObjectName("DangerBtn")
+                btn_dl.clicked.connect(lambda _, ds=d['date']: (self.db.delete_draft_plan(ds), self.refresh_history_table()))
+                bl.addWidget(btn_dl)
+                self.table_drafts.setCellWidget(d_idx, 5, b_box)
+
+        # 2. Aggiorna tabella Prospetti Confermati
         plans = self.db.get_confirmed_plans()
         self.table_history.setRowCount(0)
         for r_idx, p in enumerate(plans):
@@ -2252,6 +3233,8 @@ class QtApp(QMainWindow):
                 tag = "scoperta"
             elif "ANTICIPO" in c3_u:
                 tag = "anticipo"
+            elif "RECUPERO" in c3_u:
+                tag = "recupero"
             elif "COPERTA" in c3_u or any(k in c3_u for k in ["ESCE", "ENTRA", "NON ENTRA", "NON VIENE", "USCITA", "ENTRATA", "ASSENTE"]):
                 tag = "coperta"
             elif "DISP" in c3_u:

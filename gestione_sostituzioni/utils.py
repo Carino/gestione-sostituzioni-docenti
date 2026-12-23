@@ -367,3 +367,22 @@ def parse_off_site_teachers(raw_text: str) -> Dict[str, Optional[Set[int]]]:
                 result[slug] = set(hours)
 
     return result
+
+
+def compute_ccnl_recovery_due_date(leave_date_iso: str) -> str:
+    """
+    Calcola la data di scadenza del recupero di un permesso breve ex art. 16 CCNL Scuola:
+    'entro i due mesi lavorativi successivi a quello di fruizione' -> ultimo giorno del mese (M + 2).
+    Esempio: 2026-12-15 -> 2027-02-28; 2027-01-10 -> 2027-03-31.
+    """
+    import calendar
+    from datetime import datetime
+    try:
+        dt = datetime.strptime(leave_date_iso.strip(), "%Y-%m-%d")
+    except Exception:
+        dt = datetime.now()
+    month_idx = dt.month + 2
+    year = dt.year + (month_idx - 1) // 12
+    month = ((month_idx - 1) % 12) + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return f"{year:04d}-{month:02d}-{last_day:02d}"

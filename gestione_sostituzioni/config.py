@@ -14,8 +14,8 @@ class Configuration:
     """Configurazione centralizzata dell'applicazione."""
 
     APP_NAME = "Gestione Sostituzioni"
-    APP_VERSION = "4.3"
-    APP_DATE = "20 Dicembre 2026"
+    APP_VERSION = "4.6"
+    APP_DATE = "23 Dicembre 2026"
     APP_AUTHOR = "Mario Carta"
     SCHOOL_NAME = "I.P.S.A.R - I.P.S.E.O.A Alberghiero Sassari"
 
@@ -34,6 +34,7 @@ class Configuration:
         'sostegno': '#D1C4E9',
         'disp_class': '#FFF9C4',
         'disposizione': '#B3E5FC',
+        'recupero': '#E0F7FA',
         'potenziamento': '#FFE0B2',
         'pagamento': '#C8E6C9',
         'scoperta': '#FFCDD2',
@@ -47,6 +48,7 @@ class Configuration:
         'sostegno':     ('🟣 Sostegno',             '#4527A0', '#D1C4E9'),
         'disp_class':   ('🟡 Classe Assente',       '#F57F17', '#FFF9C4'),
         'disposizione': ('🔵 Disposizione Oraria',  '#0277BD', '#B3E5FC'),
+        'recupero':     ('🔄 Recupero Permesso',    '#00838F', '#E0F7FA'),
         'potenziamento':('🟠 Potenziamento',        '#E65100', '#FFE0B2'),
         'pagamento':    ('💶 Ore a Pagamento',      '#2E7D32', '#C8E6C9'),
         'alternativa':  ('✝️ Materia Alternativa',  '#6A1B9A', '#E1BEE7'),

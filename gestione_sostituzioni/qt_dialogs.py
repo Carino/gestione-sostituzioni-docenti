@@ -1,30 +1,33 @@
 """
 gestione_sostituzioni.qt_dialogs
-Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.3:
+Finestre di dialogo e componenti ausiliari PySide6 per Gestione Sostituzioni v4.6:
 - QtEditorDialog: editor tabellare CSV avanzato con protezione anti-troncamento
-- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.3
-- AboutDialog: finestra informazioni versione 4.3 (20 Dicembre 2026)
+- GuideDialog: manuale rapido interattivo aggiornato alla versione 4.6
+- AboutDialog: finestra informazioni versione 4.6 (23 Dicembre 2026)
 - WordExportModeDialog: selezione modalità esportazione Word (A Colori / B-N)
 - TeacherSelectionDialog: selezione rapida docenti con checkbox per "Applica a Filtro"
 - EditSubstituteDialog: modifica manuale sostituto o nota rapida
 - AdvanceHourDialog: elenco multi-classe delle proposte di anticipo ora
+- LongAbsenceDialog: inserimento/modifica assenze plurigiornaliere e supplenti nominati
+- ShortLeaveDebtDialog: inserimento/modifica ore di recupero permessi brevi (Art. 16 CCNL)
 """
 
 import csv
 import io
 import logging
-from typing import List, Callable, Optional, Any
+from typing import List, Callable, Optional, Any, Dict
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QFont, QColor, QBrush
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFrame,
     QTextBrowser, QCheckBox, QScrollArea, QWidget, QMessageBox,
-    QComboBox, QLineEdit
+    QComboBox, QLineEdit, QDateEdit, QSpinBox, QFormLayout, QCompleter
 )
 
 from .config import Configuration
+from .utils import to_slug, compute_ccnl_recovery_due_date
 
 logger = logging.getLogger("GestioneSostituzioni.QtDialogs")
 
@@ -295,23 +298,24 @@ class GuideDialog(QDialog):
             </li>
         </ol>
 
-        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.3</h3>
+        <h3 style="color:#0F172A;">2. Gerarchia di Assegnazione del Motore v4.6</h3>
         <ol>
             <li><b>🟢 Compresenza Curricolare</b> (Riquadro 1 — costo zero, continuità del gruppo classe)</li>
             <li><b>🟣 Compresenza Sostegno</b> (Riquadro 6 — docente di sostegno già assegnato alla classe)</li>
             <li><b>🟡 Docente Liberato da Classe Assente</b> (curricolare, sostegno o alternativa la cui classe è assente tutto il giorno o in quella specifica ora)</li>
             <li><b>🔵 Disposizione Oraria</b> (ore <code>D / DISP</code> dall'Orario Personale, Riquadro 2)</li>
+            <li><b>🔄 Recupero Permesso Breve (Art. 16 CCNL)</b> (docenti con ore a debito liberi a quell'ora — <i>priorità configurabile: prima o dopo il Potenziamento, oppure solo manuale</i>)</li>
             <li><b>🟠 Potenziamento (Round-Robin)</b> (Riquadro 4 — bilanciato equamente sullo storico)</li>
             <li><b>💶 Ore a Pagamento (Round-Robin)</b> (Riquadro 5 — rotazione equa tra i disponibili)</li>
             <li><b>⛔ Classe Scoperta</b> (con annotazione automatica di eventuale <i>Materia Alternativa</i>)</li>
         </ol>
 
-        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.3 ({Configuration.APP_DATE})</h3>
+        <h3 style="color:#0284C7;">⭐ Principali Novità della Versione 4.6 ({Configuration.APP_DATE})</h3>
         <ul>
-            <li><b>⏩ Proposte Automatiche di Anticipo Ora (Multi-Classe e Pannello Laterale):</b> quando in una classe manca un docente, il motore individua automaticamente i docenti della <i>stessa classe</i> previsti nelle ore successive (con priorità all'<b>ultima ora</b> per consentire l'uscita anticipata) che risultano <b>liberi all'ora scoperta</b> (per <i>ora buca — già a scuola</i> oppure perché <i>iniziano le lezioni dopo</i>). Un pulsante/avviso in barra apre l'elenco riepilogativo di tutte le classi interessate con filtri rapidi e pulsante <b>Applica</b> con un clic.</li>
-            <li><b>Nuovo 4° Riquadro «FUORI SEDE (Missioni)» (v4.2):</b> docenti in missione/incarico (tutto il giorno o singole ore), esclusi dalle statistiche assenze, in un layout simmetrico a 4 riquadri.</li>
-            <li><b>Filtro Selettivo Intelligente (v4.2):</b> i docenti assenti esclusi dal <i>FILTRO DOCENTE</i> (es. coperti da supplente) non consumano potenziamenti/disposizioni ma restano conteggiati nelle statistiche assenze.</li>
-            <li><b>Classi Assenti per Singole Ore (v4.1), Modifica Diretta in Cella, Ordinamento Dinamico, Storico e Backup Automatici.</b></li>
+            <li><b>📆 Registro Assenze Plurigiornaliere e Supplenti Nominati:</b> registra una sola volta malattie, aspettative o congedi con data di rientro e eventuale supplente nominato (con data di decorrenza). Al cambio data in <i>Oggi</i>, i docenti scoperti vengono pre-compilati automaticamente mentre quelli già coperti da supplente interrompono la sostituzione interna pur restando conteggiati nelle statistiche assenze.</li>
+            <li><b>⏱️ Registro Recupero Permessi Brevi (Art. 16 CCNL Scuola):</b> traccia automaticamente le ore fruite (con scadenza automatica a fine dei <b>2 mesi lavorativi successivi</b> a quello di fruizione), propone i docenti a debito come sostituti con criterio di contiguità oraria (ora buca o ora adiacente; priorità configurabile, di default prima del Potenziamento), scala automaticamente le ore alla conferma del prospetto e segnala i debiti in scadenza o scaduti.</li>
+            <li><b>📝 Salva Bozza, Ricalcolo Incrementale e Colonna BLOCCO:</b> prepara il prospetto del giorno dopo il pomeriggio prima senza toccare storico o recuperi. Tutte le modifiche manuali (es. sostituto scelto a mano, <i>«Entra alla 2ª ora»</i>, <i>«Esce prima»</i>) vengono bloccate automaticamente e mostrate nella nuova colonna <b>BLOCCO</b> con icona vettoriale ad alto contrasto (<b>Bloccata</b> in blu / <b>Libera</b> in grigio, cliccabile con un clic per alternare lo stato). Le righe bloccate restano intatte quando la mattina dopo aggiungi gli ultimi assenti e premi <b>▶ PROCEDI</b> (con prenotazione dei sostituti e avviso automatico se un sostituto in bozza si assenta).</li>
+            <li><b>⏩ Proposte Automatiche di Anticipo Ora (v4.3), 4° Riquadro Fuori Sede (v4.2) e Classi Assenti Parziali (v4.1).</b></li>
         </ul>
         """
 
@@ -803,6 +807,269 @@ class AdvanceHourDialog(QDialog):
             self.table.setCellWidget(r_idx, 6, btn_apply)
 
         self.lbl_shown.setText(f"Visualizzate {len(filtered)} proposte su {len(self.proposals)} totali.")
+
+
+class LongAbsenceDialog(QDialog):
+    """Finestra per inserire o modificare un'assenza plurigiornaliera con eventuale supplente nominato."""
+
+    REASONS = ["Malattia", "Aspettativa", "Congedo Parentale", "Legge 104", "Ferie / Permesso Retribuito", "Altro"]
+
+    def __init__(self, parent, teachers_list: List[str], teacher_abbr_map: Dict[str, str], record: Optional[Dict[str, Any]] = None):
+        super().__init__(parent)
+        self.teacher_abbr_map = teacher_abbr_map or {}
+        self.record = record
+        self.result_data: Optional[Dict[str, Any]] = None
+
+        self.setWindowTitle("📆 Modifica Assenza Plurigiornaliera" if record else "📆 Nuova Assenza Plurigiornaliera")
+        self.resize(520, 400)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(12)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.cb_teacher = QComboBox()
+        self.cb_teacher.setEditable(True)
+        self.cb_teacher.addItems([""] + teachers_list)
+        comp = QCompleter(teachers_list, self)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
+        self.cb_teacher.setCompleter(comp)
+        if record:
+            self.cb_teacher.setCurrentText(record.get("teacher_name", ""))
+        form.addRow("<b>Docente Assente:</b>", self.cb_teacher)
+
+        self.dt_start = QDateEdit()
+        self.dt_start.setCalendarPopup(True)
+        self.dt_start.setDisplayFormat("dd/MM/yyyy")
+        self.dt_start.setDate(QDate.fromString(record["start_date"], "yyyy-MM-dd") if record else QDate.currentDate())
+        form.addRow("<b>Dal (inizio assenza):</b>", self.dt_start)
+
+        self.dt_return = QDateEdit()
+        self.dt_return.setCalendarPopup(True)
+        self.dt_return.setDisplayFormat("dd/MM/yyyy")
+        if record:
+            self.dt_return.setDate(QDate.fromString(record["return_date"], "yyyy-MM-dd"))
+        else:
+            self.dt_return.setDate(QDate.currentDate().addDays(5))
+        form.addRow("<b>Data di rientro in servizio:</b>", self.dt_return)
+
+        self.cb_reason = QComboBox()
+        self.cb_reason.setEditable(True)
+        self.cb_reason.addItems(self.REASONS)
+        if record and record.get("reason"):
+            self.cb_reason.setCurrentText(record["reason"])
+        form.addRow("<b>Motivo assenza:</b>", self.cb_reason)
+
+        # Sezione Supplente Nominato
+        self.chk_has_sub = QCheckBox("È stato nominato un supplente esterno")
+        chk_f = QFont()
+        chk_f.setPointSize(12)
+        chk_f.setWeight(QFont.DemiBold)
+        self.chk_has_sub.setFont(chk_f)
+        self.chk_has_sub.setCursor(Qt.PointingHandCursor)
+        form.addRow("", self.chk_has_sub)
+
+        self.ed_sub_name = QLineEdit()
+        self.ed_sub_name.setPlaceholderText("Es: Rossi Mario (supplente)")
+        form.addRow("<b>Nominativo Supplente:</b>", self.ed_sub_name)
+
+        self.dt_sub_start = QDateEdit()
+        self.dt_sub_start.setCalendarPopup(True)
+        self.dt_sub_start.setDisplayFormat("dd/MM/yyyy")
+        self.dt_sub_start.setDate(QDate.currentDate())
+        form.addRow("<b>Supplente in servizio dal:</b>", self.dt_sub_start)
+
+        self.ed_notes = QLineEdit()
+        self.ed_notes.setPlaceholderText("Eventuali note (facoltativo)")
+        if record:
+            self.ed_notes.setText(record.get("notes", ""))
+        form.addRow("<b>Note:</b>", self.ed_notes)
+
+        layout.addLayout(form)
+
+        has_sub = bool(record and record.get("substitute_name", "").strip())
+        self.chk_has_sub.setChecked(has_sub)
+        if has_sub:
+            self.ed_sub_name.setText(record.get("substitute_name", ""))
+            if record.get("substitute_start_date"):
+                qd = QDate.fromString(record["substitute_start_date"], "yyyy-MM-dd")
+                if qd.isValid():
+                    self.dt_sub_start.setDate(qd)
+
+        def _toggle_sub(checked: bool):
+            self.ed_sub_name.setEnabled(checked)
+            self.dt_sub_start.setEnabled(checked)
+
+        self.chk_has_sub.toggled.connect(_toggle_sub)
+        _toggle_sub(has_sub)
+
+        lbl_info = QLabel(
+            "<i>Nota: il docente risulta assente fino al giorno precedente la data di rientro. "
+            "Dalla data di entrata in servizio del supplente le sue ore non verranno più messe in sostituzione interna, "
+            "ma resteranno conteggiate nelle statistiche assenze.</i>"
+        )
+        lbl_info.setWordWrap(True)
+        lbl_info.setStyleSheet("color: #64748B; font-size: 11px;")
+        layout.addWidget(lbl_info)
+
+        btn_bar = QHBoxLayout()
+        btn_bar.addStretch()
+        btn_cancel = QPushButton("Annulla")
+        btn_cancel.setObjectName("SecondaryBtn")
+        btn_cancel.clicked.connect(self.reject)
+        btn_bar.addWidget(btn_cancel)
+
+        btn_save = QPushButton("✓ Salva Assenza")
+        btn_save.setObjectName("PrimaryGreenBtn")
+        btn_save.setCursor(Qt.PointingHandCursor)
+        btn_save.clicked.connect(self._on_save)
+        btn_bar.addWidget(btn_save)
+        layout.addLayout(btn_bar)
+
+    def _on_save(self):
+        raw_t = self.cb_teacher.currentText().strip()
+        if not raw_t:
+            return QMessageBox.warning(self, "Attenzione", "Seleziona o digita il nominativo del docente.")
+        if self.dt_return.date() <= self.dt_start.date():
+            return QMessageBox.warning(self, "Attenzione", "La data di rientro deve essere successiva alla data di inizio assenza.")
+
+        t_name = self.teacher_abbr_map.get(raw_t, raw_t.split('(')[0].strip()).upper()
+        t_slug = to_slug(t_name)
+        sub_name = self.ed_sub_name.text().strip() if self.chk_has_sub.isChecked() else ""
+        sub_start = self.dt_sub_start.date().toString("yyyy-MM-dd") if (self.chk_has_sub.isChecked() and sub_name) else ""
+
+        self.result_data = {
+            "id": self.record["id"] if self.record else None,
+            "teacher_slug": t_slug,
+            "teacher_name": t_name,
+            "start_date": self.dt_start.date().toString("yyyy-MM-dd"),
+            "return_date": self.dt_return.date().toString("yyyy-MM-dd"),
+            "reason": self.cb_reason.currentText().strip() or "Malattia",
+            "substitute_name": sub_name,
+            "substitute_start_date": sub_start,
+            "notes": self.ed_notes.text().strip(),
+        }
+        self.accept()
+
+
+class ShortLeaveDebtDialog(QDialog):
+    """Finestra per inserire o modificare un permesso breve nel registro recuperi (Art. 16 CCNL Scuola)."""
+
+    def __init__(self, parent, teachers_list: List[str], teacher_abbr_map: Dict[str, str], record: Optional[Dict[str, Any]] = None):
+        super().__init__(parent)
+        self.teacher_abbr_map = teacher_abbr_map or {}
+        self.record = record
+        self.result_data: Optional[Dict[str, Any]] = None
+
+        self.setWindowTitle("⏱️ Modifica Recupero Permesso Breve" if record else "⏱️ Nuovo Permesso Breve da Recuperare")
+        self.resize(500, 350)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(12)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.cb_teacher = QComboBox()
+        self.cb_teacher.setEditable(True)
+        self.cb_teacher.addItems([""] + teachers_list)
+        comp = QCompleter(teachers_list, self)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
+        self.cb_teacher.setCompleter(comp)
+        if record:
+            self.cb_teacher.setCurrentText(record.get("teacher_name", ""))
+        form.addRow("<b>Docente:</b>", self.cb_teacher)
+
+        self.dt_leave = QDateEdit()
+        self.dt_leave.setCalendarPopup(True)
+        self.dt_leave.setDisplayFormat("dd/MM/yyyy")
+        if record:
+            self.dt_leave.setDate(QDate.fromString(record["leave_date"], "yyyy-MM-dd"))
+        else:
+            self.dt_leave.setDate(QDate.currentDate())
+        form.addRow("<b>Data permesso breve:</b>", self.dt_leave)
+
+        self.spin_taken = QSpinBox()
+        self.spin_taken.setRange(1, 10)
+        self.spin_taken.setValue(int(record["hours_taken"]) if record else 1)
+        form.addRow("<b>Ore fruite:</b>", self.spin_taken)
+
+        self.spin_recovered = QSpinBox()
+        self.spin_recovered.setRange(0, 10)
+        self.spin_recovered.setValue(int(record["hours_recovered"]) if record else 0)
+        form.addRow("<b>Ore già recuperate:</b>", self.spin_recovered)
+
+        self.dt_due = QDateEdit()
+        self.dt_due.setCalendarPopup(True)
+        self.dt_due.setDisplayFormat("dd/MM/yyyy")
+        if record and record.get("due_date"):
+            self.dt_due.setDate(QDate.fromString(record["due_date"], "yyyy-MM-dd"))
+        else:
+            due_iso = compute_ccnl_recovery_due_date(self.dt_leave.date().toString("yyyy-MM-dd"))
+            self.dt_due.setDate(QDate.fromString(due_iso, "yyyy-MM-dd"))
+        form.addRow("<b>Scadenza recupero (CCNL Art. 16):</b>", self.dt_due)
+
+        # Ricalcola automaticamente la scadenza (+2 mesi lavorativi) al cambio data permesso se è nuovo inserimento
+        if not record:
+            def _auto_due(qd: QDate):
+                due_iso = compute_ccnl_recovery_due_date(qd.toString("yyyy-MM-dd"))
+                self.dt_due.setDate(QDate.fromString(due_iso, "yyyy-MM-dd"))
+            self.dt_leave.dateChanged.connect(_auto_due)
+
+        self.ed_notes = QLineEdit()
+        self.ed_notes.setPlaceholderText("Eventuali note (es. proroga o recupero concordato)")
+        if record:
+            self.ed_notes.setText(record.get("notes", ""))
+        form.addRow("<b>Note:</b>", self.ed_notes)
+
+        layout.addLayout(form)
+
+        lbl_ccnl = QLabel(
+            "<i>Ex art. 16 CCNL Scuola, il recupero avviene entro i <b>due mesi lavorativi successivi</b> "
+            "a quello di fruizione del permesso (data comunque modificabile manualmente).</i>"
+        )
+        lbl_ccnl.setWordWrap(True)
+        lbl_ccnl.setStyleSheet("color: #64748B; font-size: 11px;")
+        layout.addWidget(lbl_ccnl)
+
+        btn_bar = QHBoxLayout()
+        btn_bar.addStretch()
+        btn_cancel = QPushButton("Annulla")
+        btn_cancel.setObjectName("SecondaryBtn")
+        btn_cancel.clicked.connect(self.reject)
+        btn_bar.addWidget(btn_cancel)
+
+        btn_save = QPushButton("✓ Salva Permesso")
+        btn_save.setObjectName("PrimaryGreenBtn")
+        btn_save.setCursor(Qt.PointingHandCursor)
+        btn_save.clicked.connect(self._on_save)
+        btn_bar.addWidget(btn_save)
+        layout.addLayout(btn_bar)
+
+    def _on_save(self):
+        raw_t = self.cb_teacher.currentText().strip()
+        if not raw_t:
+            return QMessageBox.warning(self, "Attenzione", "Seleziona o digita il nominativo del docente.")
+        t_name = self.teacher_abbr_map.get(raw_t, raw_t.split('(')[0].strip()).upper()
+        t_slug = to_slug(t_name)
+        h_taken = self.spin_taken.value()
+        h_rec = min(self.spin_recovered.value(), h_taken)
+
+        self.result_data = {
+            "id": self.record["id"] if self.record else None,
+            "teacher_slug": t_slug,
+            "teacher_name": t_name,
+            "leave_date": self.dt_leave.date().toString("yyyy-MM-dd"),
+            "hours_taken": h_taken,
+            "hours_recovered": h_rec,
+            "due_date": self.dt_due.date().toString("yyyy-MM-dd"),
+            "notes": self.ed_notes.text().strip(),
+        }
+        self.accept()
+
 
 
 

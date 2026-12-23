@@ -26,7 +26,7 @@ APP_NAME="Gestione Sostituzioni"
 SPEC_NAME="Gestione Sostituzioni.spec"
 ICON_SOURCE="alberghiero.png"
 ICNS_FILE="app_icon.icns"
-DMG_FINAL="Gestione Sostituzioni v4.3 MacOs Processore M4.dmg"
+DMG_FINAL="Gestione Sostituzioni v4.6 MacOs Processore M4.dmg"
 
 echo "=========================================="
 echo "Avvio processo di build per $APP_NAME"
@@ -68,7 +68,7 @@ if [ ! -d "venv" ]; then
     ./venv/bin/pip install -r requirements.txt
 fi
 
-# 4. Esecuzione PyInstaller tramite spec ufficiale v4.3
+# 4. Esecuzione PyInstaller tramite spec ufficiale v4.6
 echo "Compilazione dell'applicazione con PyInstaller (ARM64 - PySide6)..."
 ./venv/bin/python -m PyInstaller --noconfirm --clean "$SPEC_NAME"
 
@@ -90,7 +90,7 @@ ln -s /Applications "$DMG_STAGING/Applicazioni"
 
 # Aggiungi guida rapida per l'utente
 cat << 'EOF' > "$DMG_STAGING/COME INSTALLARE.txt"
-GESTIONE SOSTITUZIONI DOCENTI v4.3 (Apple Silicon M4)
+GESTIONE SOSTITUZIONI DOCENTI v4.6 (Apple Silicon M4)
 =====================================================
 
 INSTALLAZIONE:

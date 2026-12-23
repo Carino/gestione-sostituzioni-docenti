@@ -171,7 +171,7 @@ class TestV4QtAppHeadless:
 
         app = QApplication.instance() or QApplication([])
         win = QtApp()
-        assert win.windowTitle().startswith("Gestione Sostituzioni 4.3")
+        assert win.windowTitle().startswith("Gestione Sostituzioni 4.6")
         win.clear_table()
         assert win.tree.rowCount() == 0
         win.close()
@@ -801,6 +801,451 @@ class TestV43AdvanceHourProposals:
         assert dlg.table.rowCount() == 2
 
         dlg.close()
+
+
+class TestV44LongAbsencesAndRecoveryDebts:
+    """Verifica Assenze Plurigiornaliere con Supplenti Nominati e Registro Recupero Permessi Brevi (Art. 16 CCNL)."""
+
+    def test_ccnl_recovery_due_date_two_months_after(self):
+        from gestione_sostituzioni.utils import compute_ccnl_recovery_due_date
+
+        assert compute_ccnl_recovery_due_date("2026-12-15") == "2027-02-28"
+        assert compute_ccnl_recovery_due_date("2027-01-10") == "2027-03-31"
+        assert compute_ccnl_recovery_due_date("2026-11-22") == "2027-01-31"
+
+    def test_long_absences_with_substitute_start_date_and_return_date(self, tmp_path):
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        db = DatabaseHandler()
+        db.db_path = str(tmp_path / "test_long_abs.sqlite")
+        db.setup()
+
+        # BASSU assente dal 2026-12-14, rientro 2026-12-22, supplente nominato dal 2026-12-17
+        db.save_long_absence(
+            teacher_slug="BASSU",
+            teacher_name="BASSU",
+            start_date="2026-12-14",
+            return_date="2026-12-22",
+            reason="Malattia",
+            substitute_name="Rossi Mario",
+            substitute_start_date="2026-12-17",
+        )
+
+        # Il 15/12: prima del supplente -> da sostituire internamente
+        to_sub, cov = db.get_active_long_absences_for_date("2026-12-15")
+        assert len(to_sub) == 1 and to_sub[0]["teacher_slug"] == "BASSU"
+        assert len(cov) == 0
+
+        # Il 18/12: supplente già in servizio -> interrotta sostituzione interna!
+        to_sub, cov = db.get_active_long_absences_for_date("2026-12-18")
+        assert len(to_sub) == 0
+        assert len(cov) == 1 and cov[0]["teacher_slug"] == "BASSU"
+
+        # Il 22/12: giorno di rientro -> non più assente
+        to_sub, cov = db.get_active_long_absences_for_date("2026-12-22")
+        assert len(to_sub) == 0 and len(cov) == 0
+
+    def test_short_leave_debt_priority_before_and_after_potenziamento_and_expiry(self, tmp_path):
+        from gestione_sostituzioni.database import DatabaseHandler
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+
+        db = DatabaseHandler()
+        db.db_path = str(tmp_path / "test_debts.sqlite")
+        db.setup()
+
+        # VERDI ha 2 ore di permesso breve del 2026-12-10 -> scadenza 2027-02-28
+        db.upsert_short_leave_debt("VERDI", "VERDI", "2026-12-10", hours_taken=2)
+        debts = db.get_short_leave_debts(ref_date="2026-12-22")
+        assert len(debts) == 1
+        assert debts[0]["due_date"] == "2027-02-28"
+        assert debts[0]["status"] == "DA_RECUPERARE"
+
+        # Oltre il 28/02/2027 passa automaticamente a SCADUTO
+        debts_expired = db.get_short_leave_debts(ref_date="2027-03-01")
+        assert debts_expired[0]["status"] == "SCADUTO"
+
+        # Setup orario: ROSSI assente alla 2ª ora; VERDI (a debito) è a scuola alla 1ª e libero alla 2ª; BIANCHI è in potenziamento alla 2ª
+        dm = DataManager()
+        dm.db_main = {
+            "3AENO": {"LUNEDÌ": {2: {"text": "ROSSI", "blocked": []}}},
+            "4BENO": {"LUNEDÌ": {1: {"text": "VERDI", "blocked": []}}},
+        }
+        dm.db_pot = {"LUNEDÌ": {2: ["BIANCHI"]}}
+
+        credits = db.get_active_recovery_credits_map(ref_date="2026-12-22")
+        engine = SubstitutionEngine(dm)
+
+        # 1. Priorità DEFAULT ("before_pot"): VERDI (recupero permesso) viene scelto PRIMA di BIANCHI (potenziamento)
+        engine.set_recovery_credits(credits, priority="before_pot")
+        res1 = engine.find_substitutions("LUNEDÌ", ["ROSSI"], ["ROSSI"], {}, [])
+        assert res1[0][4] == "recupero"
+        assert "VERDI" in res1[0][3]
+
+        # 2. Priorità "after_pot": BIANCHI (potenziamento) viene scelto prima di VERDI
+        engine.set_recovery_credits(credits, priority="after_pot")
+        res2 = engine.find_substitutions("LUNEDÌ", ["ROSSI"], ["ROSSI"], {}, [])
+        assert res2[0][4] == "potenziamento"
+        assert "BIANCHI" in res2[0][3]
+
+        # 3. Scarico automatico 1 ora -> residuo scende a 1h; scarico 2ª ora -> stato RECUPERATO!
+        assert db.record_short_leave_recovery("VERDI", 1, recovery_date="2026-12-22", detail="3AENO (2ª ora)") == 1
+        assert db.get_short_leave_debts(ref_date="2026-12-22")[0]["hours_remaining"] == 1
+        assert db.record_short_leave_recovery("VERDI", 1, recovery_date="2026-12-23", detail="4BENO (3ª ora)") == 1
+        assert db.get_short_leave_debts(ref_date="2026-12-23")[0]["status"] == "RECUPERATO"
+
+    def test_run_calculation_auto_fills_active_long_absences_even_when_box_empty(self, tmp_path):
+        """Verifica che cliccando PROCEDI con box Assenti vuoto, un docente plurigiorni attivo
+        (es. CHIRRI dal 22/12) venga inserito automaticamente nel box Assenti e sostituito."""
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QDate
+        from gestione_sostituzioni.qt_app import QtApp
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp()
+        win.db = DatabaseHandler()
+        win.db.db_path = str(tmp_path / "test_chirri_autofill.sqlite")
+        win.db.setup()
+
+        win.db.save_long_absence(
+            teacher_slug="CHIRRI",
+            teacher_name="CHIRRI",
+            start_date="2026-12-22",
+            return_date="2027-01-15",
+            reason="Congedo Parentale",
+        )
+        win.dm.db_main = {
+            "5BENO": {"MARTEDÌ": {7: {"text": "CHIRRI", "blocked": []}}}
+        }
+        win.dm.db_pers = {}
+        win.dm.db_sos = {}
+        win.dm.db_alt = {}
+        win.dm.db_pot = {}
+        win.dm.db_pay = {}
+        win.dm.db_disp = {}
+        win.date_picker.setDate(QDate(2026, 12, 22))
+        win.combo_day.setCurrentText("MARTEDÌ")
+
+        # Simula box Assenti svuotato manualmente prima di cliccare PROCEDI
+        win.txt_absent.clear()
+        win.txt_off_site.clear()
+        win.txt_short_leave.clear()
+        win.entry_teacher.clear()
+
+        win.run_calculation()
+
+        assert "CHIRRI" in win.txt_absent.toPlainText()
+        assert win.tree.rowCount() == 1
+        assert win.tree.item(0, 0).text() == "5BENO"
+        win.close()
+
+    def test_end_to_end_short_leave_recovery_lifecycle_in_qt_app(self, tmp_path, monkeypatch):
+        """Test completo end-to-end del ciclo di vita dei recuperi permessi brevi in QtApp:
+        1. Giorno 1: VERDI fruisce permesso breve 1ª e 2ª ora -> conferma prospetto -> registrato debito 2h (scad. +2 mesi CCNL).
+        2. Giorno 2: ROSSI assente alla 2ª ora, VERDI libero alla 2ª ora, BIANCHI in potenziamento ->
+           priorità default assegna RECUPERO PERMESSO a VERDI -> conferma prospetto -> residuo scende a 1h (idempotente su riconferma).
+        3. Giorno 3: VERDI recupera la 2ª ora -> conferma prospetto -> residuo 0h, stato RECUPERATO!
+        4. Verifica cambio priorità UI ('after_pot' e 'manual_only') e aggiornamento tabella/KPI pagina Recupero Permessi.
+        """
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from PySide6.QtCore import QDate
+        from gestione_sostituzioni.qt_app import QtApp
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp()
+        win.db = DatabaseHandler()
+        win.db.db_path = str(tmp_path / "test_e2e_recovery.sqlite")
+        win.db.setup()
+        win.cb_recovery_priority.setCurrentIndex(0)
+        win.db.set_setting("recovery_priority", "before_pot")
+
+        win.dm.db_main = {
+            "4BENO": {
+                "MARTEDÌ": {
+                    1: {"text": "VERDI", "blocked": []},
+                    2: {"text": "VERDI", "blocked": []},
+                },
+                "MERCOLEDÌ": {
+                    1: {"text": "VERDI", "blocked": []},  # VERDI a scuola 1ª ora, libero 2ª ora
+                },
+                "GIOVEDÌ": {
+                    1: {"text": "VERDI", "blocked": []},
+                    4: {"text": "VERDI", "blocked": []},  # VERDI ha ora buca alla 3ª ora!
+                },
+            },
+            "3AENO": {
+                "MERCOLEDÌ": {
+                    2: {"text": "ROSSI", "blocked": []},
+                },
+                "GIOVEDÌ": {
+                    3: {"text": "ROSSI", "blocked": []},
+                },
+            },
+        }
+        win.dm.db_pers = {}
+        win.dm.db_sos = {}
+        win.dm.db_alt = {}
+        win.dm.db_pot = {
+            "MERCOLEDÌ": {2: ["BIANCHI"]},
+            "GIOVEDÌ": {3: ["BIANCHI"]},
+        }
+        win.dm.db_pay = {}
+        win.dm.db_disp = {}
+        win.dm.total_teachers = 50
+        win.entry_total_teachers.setText("50")
+
+        # ── GIORNO 1: 22/12/2026 (Martedì) — VERDI chiede permesso breve ore 1 e 2
+        win.date_picker.setDate(QDate(2026, 12, 22))
+        win.combo_day.setCurrentText("MARTEDÌ")
+        win.txt_absent.clear()
+        win.txt_off_site.clear()
+        win.txt_short_leave.setPlainText("VERDI 1 2")
+        win.txt_classes_absent.clear()
+        win.entry_teacher.clear()
+
+        win.run_calculation()
+        assert win.tree.rowCount() == 2
+        win.confirm_current_plan()
+
+        debts = win.db.get_short_leave_debts(ref_date="2026-12-22")
+        assert len(debts) == 1
+        assert debts[0]["teacher_slug"] == "VERDI"
+        assert debts[0]["hours_taken"] == 2
+        assert debts[0]["hours_remaining"] == 2
+        assert debts[0]["due_date"] == "2027-02-28"
+        assert debts[0]["status"] == "DA_RECUPERARE"
+
+        # ── GIORNO 2: 23/12/2026 (Mercoledì) — ROSSI assente, VERDI recupera 1ª ora (prima di BIANCHI potenziamento)
+        win.date_picker.setDate(QDate(2026, 12, 23))
+        win.combo_day.setCurrentText("MERCOLEDÌ")
+        win.txt_absent.setPlainText("ROSSI")
+        win.txt_short_leave.clear()
+
+        win.run_calculation()
+        assert win.tree.rowCount() == 1
+        assert "RECUPERO PERMESSO: VERDI" in win.tree.item(0, 3).text()
+        win.confirm_current_plan()
+
+        # Verifica scarico automatico 1h + idempotenza su riconferma dello stesso giorno
+        win.confirm_current_plan()
+        debts2 = win.db.get_short_leave_debts(ref_date="2026-12-23")
+        assert debts2[0]["hours_recovered"] == 1
+        assert debts2[0]["hours_remaining"] == 1
+        assert debts2[0]["status"] == "DA_RECUPERARE"
+
+        # ── Verifica cambio priorità UI -> "after_pot": BIANCHI potenziamento prevale su VERDI
+        idx_after = win.cb_recovery_priority.findData("after_pot")
+        win.cb_recovery_priority.setCurrentIndex(idx_after)
+        assert win.db.get_setting("recovery_priority") == "after_pot"
+        win.run_calculation()
+        assert "POTENZIAMENTO: BIANCHI" in win.tree.item(0, 3).text()
+
+        # Ripristina priorità default "before_pot"
+        idx_before = win.cb_recovery_priority.findData("before_pot")
+        win.cb_recovery_priority.setCurrentIndex(idx_before)
+
+        # ── GIORNO 3: 24/12/2026 (Giovedì) — VERDI recupera la 2ª ora e azzera il debito!
+        win.date_picker.setDate(QDate(2026, 12, 24))
+        win.combo_day.setCurrentText("GIOVEDÌ")
+        win.txt_absent.setPlainText("ROSSI")
+        win.run_calculation()
+        assert "RECUPERO PERMESSO: VERDI" in win.tree.item(0, 3).text()
+        win.confirm_current_plan()
+
+        debts3 = win.db.get_short_leave_debts(ref_date="2026-12-24")
+        assert debts3[0]["hours_recovered"] == 2
+        assert debts3[0]["hours_remaining"] == 0
+        assert debts3[0]["status"] == "RECUPERATO"
+
+        # Verifica aggiornamento UI pagina Recupero Permessi
+        win.refresh_recovery_table()
+        assert win.lbl_rec_tot_rem.text() == "0 ore da recuperare"
+        win.close()
+
+    def test_recovery_contiguity_excludes_isolated_hours_and_prefers_ora_buca(self):
+        """Verifica il criterio di contiguità oraria per il recupero permessi brevi:
+        - Docente che entra alla 4ª ora NON viene proposto alla 1ª ora (ora isolata/lontana -> esclusa!).
+        - Tra un docente con 'ora buca' (1ª e 3ª ora, libero 2ª) e uno con '1h prima dell'inizio' (entra alla 3ª),
+          viene preferito il docente con 'ora buca'!
+        - Un docente che entra alla 3ª ora VIENE accettato alla 2ª ora ('1h prima dell'inizio').
+        """
+        from gestione_sostituzioni.data_manager import DataManager
+        from gestione_sostituzioni.engine import SubstitutionEngine
+
+        dm = DataManager()
+        dm.db_main = {
+            "1AENO": {
+                "LUNEDÌ": {
+                    1: {"text": "ASSENTE", "blocked": []},
+                    2: {"text": "ASSENTE", "blocked": []},
+                }
+            },
+            "2BENO": {
+                "LUNEDÌ": {
+                    4: {"text": "LONTANO", "blocked": []},   # LONTANO entra alla 4ª -> escluso alla 1ª e 2ª!
+                }
+            },
+            "3CENO": {
+                "LUNEDÌ": {
+                    1: {"text": "BUCA", "blocked": []},
+                    3: {"text": "BUCA", "blocked": []},      # BUCA ha ora buca alla 2ª!
+                }
+            },
+            "4DENO": {
+                "LUNEDÌ": {
+                    3: {"text": "ADIACENTE", "blocked": []}, # ADIACENTE entra alla 3ª -> 1h prima alla 2ª!
+                }
+            },
+        }
+
+        credits = {
+            "LONTANO": {"name": "LONTANO", "remaining": 2, "earliest_due": "2027-01-31"},
+            "ADIACENTE": {"name": "ADIACENTE", "remaining": 2, "earliest_due": "2027-01-31"},
+            "BUCA": {"name": "BUCA", "remaining": 1, "earliest_due": "2027-02-28"},
+        }
+        engine = SubstitutionEngine(dm)
+        engine.set_recovery_credits(credits, priority="before_pot")
+
+        res = engine.find_substitutions("LUNEDÌ", ["ASSENTE"], ["ASSENTE"], {}, [])
+        by_h = {r[1]: r for r in res}
+
+        # Ora 1: LONTANO (entra alla 4ª) e ADIACENTE (entra alla 3ª) sono entrambi lontani -> NESSUN recupero alla 1ª ora!
+        assert by_h[1][4] == "scoperta"
+
+        # Ora 2: BUCA (ora buca, rank 0) prevale su ADIACENTE (1h prima dell'inizio, rank 1), anche se ADIACENTE scade prima!
+        assert by_h[2][4] == "recupero"
+        assert "BUCA" in by_h[2][3]
+        assert "ora buca" in by_h[2][3]
+
+        # Ora 2 nelle alternative: ADIACENTE deve comparire con '1h prima dell'inizio', LONTANO NON deve comparire!
+        alt_texts = [a[0] for a in engine.last_alternatives[("1AENO", 2)]]
+        assert any("ADIACENTE" in t and "1h prima dell'inizio" in t for t in alt_texts)
+        assert not any("LONTANO" in t for t in alt_texts)
+
+    def test_draft_save_incremental_recalculation_and_conflict_detection(self, tmp_path, monkeypatch):
+        """Test completo end-to-end di 'Salva Bozza' + ricalcolo incrementale + rilevamento conflitti:
+        1. Pomeriggio prima: ROSSI assente -> modifiche manuali ('LA CLASSE ENTRA ALLA 2ª ORA' su 1AENO ora 1,
+           'POTENZIAMENTO: BIANCHI' su 2BENO ora 2) -> Salva Bozza (non tocca storico).
+        2. Mattina dopo: ricarica bozza, aggiunge VERDI assente (3CENO ora 2) -> PROCEDI:
+           - Le 2 modifiche manuali restano INTATTE;
+           - BIANCHI resta prenotato su 2BENO ora 2, quindi 3CENO ora 2 riceve NERI (nessuna doppia assegnazione!).
+        3. Conflitto: anche BIANCHI chiama malato -> PROCEDI rileva il conflitto, sblocca e ricalcola SOLO 2BENO ora 2,
+           mantenendo comunque intatta 1AENO ora 1 ('LA CLASSE ENTRA ALLA 2ª ORA').
+        4. Conferma Prospetto -> la bozza viene promossa a definitiva ed eliminata.
+        """
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from PySide6.QtCore import QDate
+        from gestione_sostituzioni.qt_app import QtApp
+        from gestione_sostituzioni.database import DatabaseHandler
+
+        warnings_seen = []
+        monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+        monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text, *a, **kw: (warnings_seen.append(text), QMessageBox.Ok)[1])
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp()
+        win.db = DatabaseHandler()
+        win.db.db_path = str(tmp_path / "test_draft_v44.sqlite")
+        win.db.setup()
+
+        win.dm.db_main = {
+            "1AENO": {"MERCOLEDÌ": {1: {"text": "ROSSI", "blocked": []}}},
+            "2BENO": {"MERCOLEDÌ": {2: {"text": "ROSSI", "blocked": []}}},
+            "3CENO": {"MERCOLEDÌ": {2: {"text": "VERDI", "blocked": []}}},
+        }
+        win.dm.db_pers = {}
+        win.dm.db_sos = {}
+        win.dm.db_alt = {}
+        win.dm.db_pot = {"MERCOLEDÌ": {2: ["BIANCHI", "NERI"]}}
+        win.dm.db_pay = {}
+        win.dm.db_disp = {}
+        win.dm.total_teachers = 50
+        win.entry_total_teachers.setText("50")
+
+        # ── 1. Pomeriggio prima: prepara la bozza per il 23/12/2026
+        win.date_picker.setDate(QDate(2026, 12, 23))
+        win.combo_day.setCurrentText("MERCOLEDÌ")
+        win.txt_absent.setPlainText("ROSSI")
+        win.txt_off_site.clear()
+        win.txt_short_leave.clear()
+        win.txt_classes_absent.clear()
+        win.entry_teacher.clear()
+        win.run_calculation()
+
+        # Modifiche manuali: 1AENO ora 1 -> entra alla 2ª ora; 2BENO ora 2 -> BIANCHI manuale
+        for r in range(win.tree.rowCount()):
+            if win.tree.item(r, 0).text() == "1AENO":
+                win.tree.item(r, 3).setText("LA CLASSE ENTRA ALLA 2ª ORA")
+            elif win.tree.item(r, 0).text() == "2BENO":
+                win._apply_substitute_to_row(r, "POTENZIAMENTO: BIANCHI", "potenziamento")
+
+        assert len(win._locked_rows) == 2
+        win.save_current_draft()
+        assert len(win.db.get_confirmed_plans()) == 0
+        assert win.db.get_draft_plan("2026-12-23") is not None
+
+        # ── 2. Mattina dopo: ricarica la bozza, aggiunge VERDI assente e clicca PROCEDI
+        win.clear_table()
+        assert len(win._locked_rows) == 0
+        win._load_draft_for_selected_date()
+        assert len(win._locked_rows) == 2
+        # Verifica colonna BLOCCO ('Bloccata' / 'Libera') visibile sulle 2 righe bloccate
+        assert win.tree.columnCount() == 5
+        assert win.tree.item(0, 4).text() == "Bloccata"
+        assert win.tree.item(1, 4).text() == "Bloccata"
+
+        # Cliccando sulla colonna 4 sblocca/riblocca con un clic
+        win._on_table_cell_clicked(0, 4)
+        assert win.tree.item(0, 4).text() == "Libera"
+        win._on_table_cell_clicked(0, 4)
+        assert win.tree.item(0, 4).text() == "Bloccata"
+
+        win.txt_absent.setPlainText("ROSSI\nVERDI")
+        win.run_calculation()
+
+        table_map = {(win.tree.item(r, 0).text(), win.tree.item(r, 1).text()): win.tree.item(r, 3).text() for r in range(win.tree.rowCount())}
+        lock_map = {(win.tree.item(r, 0).text(), win.tree.item(r, 1).text()): win.tree.item(r, 4).text() for r in range(win.tree.rowCount())}
+        assert table_map[("1AENO", "1ª")] == "LA CLASSE ENTRA ALLA 2ª ORA"
+        assert table_map[("2BENO", "2ª")] == "POTENZIAMENTO: BIANCHI"
+        assert lock_map[("1AENO", "1ª")] == "Bloccata"
+        assert lock_map[("2BENO", "2ª")] == "Bloccata"
+        assert lock_map[("3CENO", "2ª")] == "Libera"
+        assert "NERI" in table_map[("3CENO", "2ª")]
+        assert "BIANCHI" not in table_map[("3CENO", "2ª")]
+
+        # ── 3. Conflitto: anche BIANCHI si assenta la mattina!
+        warnings_seen.clear()
+        win.txt_absent.setPlainText("ROSSI\nVERDI\nBIANCHI")
+        win.run_calculation()
+
+        assert len(win.engine.last_locked_conflicts) == 1
+        assert "BIANCHI" in win.engine.last_locked_conflicts[0]
+        assert len(warnings_seen) >= 1
+
+        table_map2 = {(win.tree.item(r, 0).text(), win.tree.item(r, 1).text()): win.tree.item(r, 3).text() for r in range(win.tree.rowCount())}
+        # 1AENO ora 1 resta INTATTA!
+        assert table_map2[("1AENO", "1ª")] == "LA CLASSE ENTRA ALLA 2ª ORA"
+        # 2BENO ora 2 NON è più assegnata all'assente BIANCHI!
+        assert "BIANCHI" not in table_map2[("2BENO", "2ª")]
+
+        # ── 4. Conferma definitiva -> bozza rimossa automaticamente!
+        win.confirm_current_plan()
+        assert win.db.get_draft_plan("2026-12-23") is None
+        assert len(win.db.get_confirmed_plans()) == 1
+        win.close()
+
+
+
+
+
 
 
 

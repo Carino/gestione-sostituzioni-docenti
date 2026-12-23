@@ -1,4 +1,4 @@
-# 🏫 Gestione Sostituzioni Docenti (v4.3)
+# 🏫 Gestione Sostituzioni Docenti (v4.6)
 
 > **Applicazione desktop professionale in PySide6 (Qt 6) per l'automazione, l'ottimizzazione e l'assegnazione trasparente ed equa delle supplenze scolastiche giornaliere.**  
 > *Sviluppata specificamente per Istituti Scolastici Superiori, Istituti Alberghieri (IPSEOA) e Secondari di Secondo Grado.*
@@ -26,7 +26,7 @@
 
 ## 🏢 Panoramica e Obiettivi
 
-Il software **Gestione Sostituzioni Docenti v4.3** automatizza il processo quotidiano di copertura delle classi scoperte a causa di assenze, missioni/incarichi fuori sede, permessi brevi e uscite didattiche (giornaliere o parziali per singole ore), segnalando anche eventuali **proposte di anticipo ora** dei docenti della stessa classe.
+Il software **Gestione Sostituzioni Docenti v4.6** automatizza il processo quotidiano di copertura delle classi scoperte a causa di assenze (anche plurigiornaliere con gestione dei supplenti nominati), missioni/incarichi fuori sede, permessi brevi (con registro recuperi ex Art. 16 CCNL Scuola) e uscite didattiche, segnalando anche eventuali **proposte di anticipo ora** dei docenti della stessa classe.
 
 L'applicazione incrocia istantaneamente gli orari curricolari, gli orari personali dei docenti, le ore a disposizione (`D / DISP`), le attività di potenziamento, i docenti di sostegno e le disponibilità a pagamento per proporre la soluzione ottimale ed economica:
 
@@ -90,6 +90,9 @@ L'applicazione gestisce in modo conforme alle norme scolastiche i 3 scenari dell
 * **Ordinamento Dinamico per Intestazione**: un clic sull'intestazione di colonna (*Classe*, *Ora*, *Situazione*, *Sostituzione*) riordina all'istante l'elenco in ordine naturale o alfabetico con freccia visiva (utile per visualizzare per orario, per classe o per nome del docente assente).
 * **Modifica Diretta in Cella e Note Veloci**: doppio clic o <kbd>F2</kbd> per digitare annotazioni libere (es. *«LA CLASSE ESCE ALLE ORE 15,15»*), esportate fedelmente al 100% in Word, PDF ed Excel.
 * **Selettore Data a Calendario**: impostazione automatica del giorno della settimana in base alla data scelta.
+* **📆 Registro Assenze Plurigiornaliere e Supplenti (v4.6)**: inserimento unico di malattie/aspettative con data di rientro ed eventuale supplente nominato; pre-compilazione automatica del box *Docenti Assenti* al cambio data e interruzione automatica della sostituzione interna dalla data di presa di servizio del supplente (mantenendo il conteggio nelle statistiche assenze).
+* **📝 Salva Bozza, Ricalcolo Incrementale e Colonna BLOCCO (v4.6)**: prepara il prospetto del giorno successivo già il pomeriggio prima senza alterare storico o banca ore; la nuova colonna **BLOCCO** mostra a colpo d'occhio lo stato di ogni riga con icone vettoriali ad alto contrasto (*Bloccata* con lucchetto chiuso blu / *Libera* con lucchetto aperto grigio, cliccabili con un clic). Tutte le modifiche manuali (sostituti scelti a mano, entrate/uscite anticipate) restano protette anche quando la mattina dopo si aggiungono gli ultimi assenti e si preme *PROCEDI*, con prenotazione automatica dei sostituti e avviso di conflitto se un sostituto in bozza si assenta.
+* **⏱️ Registro Recupero Permessi Brevi — Art. 16 CCNL Scuola (v4.6)**: tracciamento automatico delle ore fruite con scadenza a fine dei **due mesi lavorativi successivi**, proposta automatica di `RECUPERO PERMESSO` con **criterio di contiguità oraria** (ora buca o ora adiacente, escludendo ore isolate e giorni liberi) e **priorità configurabile** (di default prima del Potenziamento e prima del Pagamento), scarico automatico alla conferma del prospetto, segnalazione scadenze ed export Excel.
 * **⏩ Proposte Automatiche di Anticipo Ora (v4.3)**: segnala tramite avviso in barra ed elenco multi-classe (oltre che nel pannello laterale destro) i docenti della stessa classe previsti nelle ore successive (con priorità all'ultima ora per consentire l'uscita anticipata) che risultano liberi all'ora scoperta per *ora buca* o perché *iniziano le lezioni dopo*, applicabili con un solo clic.
 * **4 Riquadri Giornalieri Simmetrici e Selettori Orari Dedicati (v4.2)**: *Docenti Assenti*, *Fuori Sede (Missioni)*, *Permessi Brevi* e *Classi Assenti*, perfettamente allineati, con scelta rapida *Tutto / Da-A ora* per missioni fuori sede e classi assenti (es. `VERDI 2 3`, `3AENO 4 5`). I docenti fuori sede vengono sostituiti nelle ore indicate senza incidere sulle statistiche delle assenze.
 * **Drag & Drop**: possibilità di trascinare direttamente i file Excel o CSV sui 6 riquadri per caricarli al volo.

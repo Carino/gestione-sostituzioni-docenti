@@ -1,6 +1,6 @@
 """
 gestione_sostituzioni.engine
-Motore di calcolo delle sostituzioni (Versione 4.3).
+Motore di calcolo delle sostituzioni (Versione 4.6).
 Supporta gerarchia estesa, rotazione Round-Robin persistente/idempotente,
 confronto rigoroso delle classi, classi assenti per l'intera giornata o per singole ore
 e raccolta delle alternative per ogni ora.
@@ -29,7 +29,36 @@ class SubstitutionEngine:
         self.last_alternatives: Dict[Tuple[str, int], List[Tuple[str, str, str]]] = {}
         self.last_advance_proposals: List[Dict[str, Any]] = []
         self.last_advance_by_slot: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
+        self.recovery_credits: Dict[str, Dict[str, Any]] = {}
+        self.recovery_priority: str = "before_pot"  # "before_pot" | "after_pot" | "manual_only"
+        self.last_locked_keys: Set[Tuple[str, int]] = set()
+        self.last_locked_conflicts: List[str] = []
         self.last_day = ""
+
+    @staticmethod
+    def _extract_assigned_substitute(sub_text: str) -> Optional[Tuple[str, str]]:
+        """
+        Estrae (nome, slug) del docente sostituto da una cella assegnata (es. 'POTENZIAMENTO: BIANCHI').
+        Restituisce None per note libere come 'LA CLASSE ENTRA ALLA 2ª ORA', 'COPERTA MANUALMENTE', 'CLASSE SCOPERTA'.
+        """
+        if not sub_text:
+            return None
+        first_line = str(sub_text).splitlines()[0].strip()
+        m = re.match(
+            r'^(?:POTENZIAMENTO|PAGAMENTO|DISPOSIZIONE|DISP\.\s*DA\s*CLASSE\s*ASSENTE|RECUPERO\s+PERMESSO|ANTICIPO\s+ORA|COMPRESENZA(?:\s+SOSTEGNO)?)\s*:\s*([^\(\n]+)',
+            first_line,
+            re.IGNORECASE,
+        )
+        if not m:
+            return None
+        name = m.group(1).strip()
+        slug = to_slug(name)
+        return (name, slug) if slug else None
+
+    def set_recovery_credits(self, credits_map: Dict[str, Dict[str, Any]], priority: str = "before_pot"):
+        """Imposta i docenti con ore di permesso breve da recuperare (Art. 16 CCNL) e la priorità scelta."""
+        self.recovery_credits = dict(credits_map or {})
+        self.recovery_priority = priority if priority in ("before_pot", "after_pot", "manual_only") else "before_pot"
 
     def set_historical_usage(self, pot_counts: Dict[str, int], pay_counts: Dict[str, int] = None):
         """Imposta i conteggi storici dal database per un bilanciamento multi-giorno."""
@@ -40,7 +69,8 @@ class SubstitutionEngine:
 
     def find_substitutions(self, day: str, target_teachers_slugs: List[str],
                            blacklist: List[str], short_leaves: Dict[str, List[int]],
-                           absent_classes_slugs: Union[List[str], Dict[str, Optional[Collection[int]]]]) -> List[Tuple[Any, ...]]:
+                           absent_classes_slugs: Union[List[str], Dict[str, Optional[Collection[int]]]],
+                           locked_rows: Optional[Dict[Tuple[str, int], Tuple[Any, ...]]] = None) -> List[Tuple[Any, ...]]:
         """
         Calcola le sostituzioni per i docenti indicati nel giorno specificato.
 
@@ -49,6 +79,9 @@ class SubstitutionEngine:
                 - lista di classi assenti per l'intera giornata (es. ["3AENO", "2B"]), oppure
                 - dizionario {classe: None | {h1, h2, ...}} dove None indica l'intera giornata
                   e un insieme/lista di ore indica l'assenza parziale solo in quelle ore.
+            locked_rows:
+                - dizionario opzionale {(classe, ora): (cls, h, sit, sub, tag, slug)} di righe
+                  modificate/bloccate manualmente (es. da Bozza) da preservare durante il ricalcolo.
 
         Returns:
             Lista di tuple (classe, ora, situazione, sostituzione, tag, teacher_slug)
@@ -60,10 +93,18 @@ class SubstitutionEngine:
         self.last_alternatives = {}
         self.last_advance_proposals = []
         self.last_advance_by_slot = {}
+        self.last_locked_keys = set()
+        self.last_locked_conflicts = []
 
         # Ripristina i conteggi base ad ogni ricalcolo per evitare gonfiamenti (B6)
         self.pot_usage = dict(self._base_pot_usage)
         self.pay_usage = dict(self._base_pay_usage)
+        recovery_remaining: Dict[str, int] = {
+            slug: int(info.get("remaining", 0))
+            for slug, info in self.recovery_credits.items()
+            if int(info.get("remaining", 0)) > 0
+        }
+        recovery_busy_cache: Dict[str, Set[int]] = {}
 
         # Normalizza absent_classes_slugs in mappa {classe: Optional[Set[int]]}
         absent_classes_map: Dict[str, Optional[Set[int]]] = {}
@@ -149,9 +190,51 @@ class SubstitutionEngine:
 
         self.last_freed_teachers = {h: list(freed_teachers[h]) for h in freed_teachers}
 
+        # Pre-elaborazione righe bloccate manualmente (es. da Bozza salvata il giorno prima)
+        # Prenota i sostituti già assegnati e verifica eventuali conflitti se il sostituto è ora assente!
+        active_locked: Dict[Tuple[str, int], Tuple[Any, ...]] = {}
+        if locked_rows:
+            for (l_cls, l_h), l_row in locked_rows.items():
+                l_h_int = int(l_h)
+                if cls_matches_absent(l_cls, l_h_int):
+                    continue
+                sub_info = self._extract_assigned_substitute(str(l_row[3]))
+                if sub_info:
+                    sub_name, sub_slug = sub_info
+                    if is_teacher_absent(sub_slug, l_h_int):
+                        self.last_locked_conflicts.append(
+                            f"⚠️ {sub_name} era assegnato manualmente in bozza su {l_cls} ({l_h_int}ª ora), "
+                            f"ma ora risulta assente: la riga è stata sbloccata e ricalcolata."
+                        )
+                        continue
+                    used_teachers[f"{l_h_int}-{sub_slug}"] = True
+                    used_teachers[f"{l_h_int}-{sub_name}"] = True
+                    l_tag = str(l_row[4]) if len(l_row) > 4 else ""
+                    if l_tag == "potenziamento":
+                        self.pot_usage[sub_slug] = self.pot_usage.get(sub_slug, 0) + 1
+                    elif l_tag == "pagamento":
+                        self.pay_usage[sub_slug] = self.pay_usage.get(sub_slug, 0) + 1
+                    elif l_tag == "recupero" and sub_slug in recovery_remaining:
+                        recovery_remaining[sub_slug] = max(0, recovery_remaining[sub_slug] - 1)
+                active_locked[(str(l_cls), l_h_int)] = l_row
+
         def process_entry(cls, h, cell_data, source, teacher_slug):
             """Processa un singolo slot orario e trova il sostituto appropriato."""
             if teacher_slug in short_leaves and h not in short_leaves[teacher_slug]:
+                return
+
+            # Se la riga è bloccata manualmente (da Bozza o modifica utente), la preserva intatta!
+            if (cls, int(h)) in active_locked:
+                l_row = active_locked[(cls, int(h))]
+                self.last_locked_keys.add((cls, int(h)))
+                results.append((
+                    str(l_row[0]),
+                    int(l_row[1]),
+                    str(l_row[2]),
+                    str(l_row[3]),
+                    str(l_row[4]),
+                    str(l_row[5]) if len(l_row) > 5 and l_row[5] else teacher_slug,
+                ))
                 return
 
             txt = cell_data['text']
@@ -215,6 +298,49 @@ class SubstitutionEngine:
                     valid_disps.append(d_t)
                     slot_alternatives.append((f"DISPOSIZIONE: {d_t}", "disposizione", "Ora di disposizione in orario personale"))
 
+            # 4b. Recupero Permessi Brevi (Art. 16 CCNL — solo ora buca o 1h adiacente all'orario)
+            valid_recoveries = []
+            for r_slug, r_info in self.recovery_credits.items():
+                rem = recovery_remaining.get(r_slug, 0)
+                if rem <= 0 or is_teacher_absent(r_slug, h) or f"{h}-{r_slug}" in used_teachers:
+                    continue
+                if r_slug not in recovery_busy_cache:
+                    recovery_busy_cache[r_slug] = self._get_teacher_busy_hours(day, r_slug, cls_matches_absent)
+                r_busy = recovery_busy_cache[r_slug]
+                # Deve lavorare in quel giorno (non giorno libero) ed essere libero all'ora h
+                if not r_busy or h in r_busy:
+                    continue
+                min_h, max_h = min(r_busy), max(r_busy)
+                if min_h < h < max_h:
+                    contig_rank = 0
+                    slot_reason = "ora buca"
+                elif h == min_h - 1:
+                    contig_rank = 1
+                    slot_reason = "1h prima dell'inizio"
+                elif h == max_h + 1:
+                    contig_rank = 1
+                    slot_reason = "1h dopo la fine"
+                else:
+                    # Ora scollegata / lontana dall'orario del docente (es. 1ª ora se entra alla 4ª) -> esclusa
+                    continue
+                valid_recoveries.append((contig_rank, slot_reason, r_slug, r_info))
+
+            valid_recoveries.sort(
+                key=lambda item: (
+                    item[0],
+                    item[3].get("earliest_due", "9999-99-99"),
+                    -recovery_remaining.get(item[2], 0),
+                    item[3].get("name", item[2]),
+                )
+            )
+            for contig_rank, slot_reason, r_slug, r_info in valid_recoveries:
+                r_name = r_info.get("name", r_slug)
+                rem = recovery_remaining.get(r_slug, 0)
+                due_iso = r_info.get("earliest_due", "")
+                due_short = f"{due_iso[8:10]}/{due_iso[5:7]}" if len(due_iso) >= 10 else due_iso
+                rec_lbl = f"RECUPERO PERMESSO: {r_name} ({slot_reason}, residuo: {rem}h, scad. {due_short})"
+                slot_alternatives.append((rec_lbl, "recupero", f"Recupero permesso ex art. 16 CCNL — {slot_reason} (scad. {due_short})"))
+
             # 5. Potenziamento
             pots = self.dm.db_pot.get(day, {}).get(h, [])
             valid_pots = []
@@ -237,7 +363,25 @@ class SubstitutionEngine:
 
             self.last_alternatives[(cls, h)] = slot_alternatives
 
-            # Selezione secondo gerarchia
+            def _assign_recovery():
+                _, slot_reason, r_slug, r_info = valid_recoveries[0]
+                r_name = r_info.get("name", r_slug)
+                rem = recovery_remaining.get(r_slug, 1)
+                due_iso = r_info.get("earliest_due", "")
+                due_short = f"{due_iso[8:10]}/{due_iso[5:7]}" if len(due_iso) >= 10 else due_iso
+                recovery_remaining[r_slug] = max(0, rem - 1)
+                used_teachers[f"{h}-{r_slug}"] = True
+                return f"RECUPERO PERMESSO: {r_name} ({slot_reason}, residuo: {rem}h, scad. {due_short})", "recupero"
+
+            def _assign_pot():
+                sel = min(valid_pots, key=lambda p: self.pot_usage.get(to_slug(p), 0))
+                sel_slug = to_slug(sel)
+                self.pot_usage[sel_slug] = self.pot_usage.get(sel_slug, 0) + 1
+                used_teachers[f"{h}-{sel_slug}"] = True
+                logger.debug(f"Potenziamento assegnato: {sel} (uso: {self.pot_usage[sel_slug]})")
+                return f"POTENZIAMENTO: {sel}", "potenziamento"
+
+            # Selezione secondo gerarchia (con priorità configurabile per Recupero Permessi)
             if valid_int:
                 res_txt = f"COMPRESENZA: {valid_int[0]}"
                 if len(valid_int) > 1:
@@ -263,14 +407,12 @@ class SubstitutionEngine:
                 if len(valid_disps) > 1:
                     res_txt += f" (altri: {', '.join(valid_disps[1:])})"
                 tag = "disposizione"
+            elif self.recovery_priority == "before_pot" and valid_recoveries:
+                res_txt, tag = _assign_recovery()
             elif valid_pots:
-                sel = min(valid_pots, key=lambda p: self.pot_usage.get(to_slug(p), 0))
-                sel_slug = to_slug(sel)
-                self.pot_usage[sel_slug] = self.pot_usage.get(sel_slug, 0) + 1
-                used_teachers[f"{h}-{sel_slug}"] = True
-                res_txt = f"POTENZIAMENTO: {sel}"
-                tag = "potenziamento"
-                logger.debug(f"Potenziamento assegnato: {sel} (uso: {self.pot_usage[sel_slug]})")
+                res_txt, tag = _assign_pot()
+            elif self.recovery_priority == "after_pot" and valid_recoveries:
+                res_txt, tag = _assign_recovery()
             elif valid_pays:
                 sel_pay = min(valid_pays, key=lambda p: self.pay_usage.get(to_slug(p), 0))
                 sel_pay_slug = to_slug(sel_pay)
